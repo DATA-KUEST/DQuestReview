@@ -1,0 +1,143 @@
+import io
+import math
+import os
+
+import pytest
+
+from dquest import meta
+from tests.test_app import RIS, auth, client, upload  # noqa: F401  (fixture re-export)
+
+BCG = [(4, 119, 11, 128), (6, 300, 29, 274), (3, 228, 11, 209), (62, 13536, 248, 12619), (33, 5036, 47, 5761),
+       (180, 1361, 372, 1079), (8, 2537, 10, 619), (505, 87886, 499, 87892), (29, 7470, 45, 7232), (17, 1699, 65, 1600),
+       (186, 50448, 141, 27197), (5, 2493, 3, 2338), (27, 16886, 29, 17825)]
+BCG_ROWS = [{"label": f"S{i}", "data": {"e1": a, "n1": a + b, "e2": c, "n2": c + d}} for i, (a, b, c, d) in enumerate(BCG, 1)]
+
+
+def test_meta_matches_metafor_bcg():
+    """Reference values: metafor rma() on dat.bcg (measure = 'RR')."""
+    r = meta.run("binary", "RR", BCG_ROWS, "REML")["overall"]
+    assert round(r["random"]["est"], 4) == -0.7145 and round(r["random"]["se"], 4) == 0.1798
+    assert round(r["tau2"], 4) == 0.3132 and round(r["I2"], 2) == 92.22 and round(r["Q"], 4) == 152.2330
+    d = meta.run("binary", "RR", BCG_ROWS, "DL")["overall"]
+    assert round(d["random"]["est"], 4) == -0.7141 and round(d["tau2"], 4) == 0.3088
+    assert round(r["fixed"]["est"], 4) == -0.4303 and round(r["fixed"]["se"], 4) == 0.0405
+
+
+def test_effect_sizes():
+    e = meta.effect("binary", "OR", {"e1": 0, "n1": 10, "e2": 3, "n2": 10})  # zero cell -> +0.5
+    assert math.isclose(e["yi"], math.log((0.5 * 7.5) / (10.5 * 3.5)))
+    g = meta.effect("continuous", "SMD", {"m1": 10, "sd1": 2, "n1": 20, "m2": 9, "sd2": 2, "n2": 20})
+    assert 0.48 < g["yi"] < 0.5  # d = 0.5, Hedges' correction ~0.98
+    # Freeman-Tukey back-transform recovers the proportion
+    ft = meta.effect("proportion", "PFT", {"x": 30, "n": 100})
+    assert abs(meta.back("PFT", ft["yi"], 100) - 0.30) < 0.005
+    lo = meta.effect("proportion", "PLO", {"x": 0, "n": 50})
+    assert lo["yi"] < -4
+    gen = meta.effect("generic", "GENLOG", {"est": 2, "lower": 1, "upper": 4})
+    assert math.isclose(gen["yi"], math.log(2)) and math.isclose(math.sqrt(gen["vi"]), math.log(4) / (2 * 1.959964), rel_tol=1e-4)
+    with pytest.raises(meta.RowError):
+        meta.effect("binary", "RR", {"e1": 0, "n1": 10, "e2": 0, "n2": 12})
+
+
+def test_pooled_prevalence_and_subgroups():
+    rows = [{"label": f"S{i}", "subgroup": "A" if i < 4 else "B", "data": {"x": x, "n": n}}
+            for i, (x, n) in enumerate([(12, 100), (20, 150), (8, 90), (40, 120), (35, 100), (50, 160)])]
+    for m in ("PLO", "PFT"):
+        r = meta.run("proportion", m, rows, "REML")
+        assert 0.1 < r["overall"]["random"]["est_bt"] < 0.35
+        assert r["subgroups"]["p"] < 0.05 and len(r["leave_one_out"]) == 6
+    assert "metaprop" in meta.r_script("Prev", "proportion", "PLO", rows) and "meta set yi sei" in meta.stata_script("Prev", "proportion", "PLO", rows)
+    assert "metabin" in meta.r_script("x", "binary", "RR", BCG_ROWS, hksj=True) and 'method.random.ci = "HK"' in meta.r_script("x", "binary", "RR", BCG_ROWS, hksj=True)
+    assert "esize(lnrratio) random(reml) se(khartung)" in meta.stata_script("x", "binary", "RR", BCG_ROWS, hksj=True)
+
+
+def test_review_types_grade_reporting_ma(client):
+    h = auth(client, "dana")
+    m = client.get("/api/methods").json()
+    assert m["review_types"]["scoping_review"]["reporting"] == "PRISMA-ScR"
+    sc = client.post("/api/projects", headers=h, json={"name": "Scope", "review_type": "scoping_review"}).json()
+    assert sc["method"]["framework"] == "PCC" and sc["method"]["modules"]["meta"] == "off"
+    rep = client.get(f"/api/projects/{sc['id']}/reporting", headers=h).json()
+    assert rep["checklist"] == "PRISMA-ScR" and len(rep["items"]) == 22
+    client.post(f"/api/projects/{sc['id']}/fields/template", headers=h)
+    names = [f["name"] for f in client.get(f"/api/projects/{sc['id']}/fields", headers=h).json()]
+    assert "Concept" in names and "WHO region" in names
+
+    pid = client.post("/api/projects", headers=h, json={"name": "MA", "review_type": "meta_analysis",
+                                                      "framework": {"P": "adults", "I": "BCG vaccine", "O": "tuberculosis"}}).json()["id"]
+    r = client.get(f"/api/projects/{pid}/reporting", headers=h).json()
+    assert r["checklist"] == "PRISMA 2020" and len(r["items"]) == 42
+    assert client.put(f"/api/projects/{pid}/reporting/13d", headers=h, json={"status": "done", "location": "Methods p.6"}).status_code == 200
+
+    g = client.post(f"/api/projects/{pid}/grade", headers=h, json={"data": {"outcome": "TB incidence", "design": "rct",
+        "domains": {"inconsistency": {"level": 2, "reason": "I² = 92%"}, "risk_of_bias": {"level": 1}}}}).json()
+    lst = client.get(f"/api/projects/{pid}/grade", headers=h).json()
+    assert lst[0]["certainty"] == "Very low" and lst[0]["symbols"] == "⊕◯◯◯"
+    obs = {"outcome": "x", "design": "obs", "upgrades": {"large_effect": 2}}
+    client.put(f"/api/projects/{pid}/grade/{g['id']}", headers=h, json={"data": obs})
+    assert client.get(f"/api/projects/{pid}/grade", headers=h).json()[0]["certainty"] == "High"
+
+    a = client.post(f"/api/projects/{pid}/ma", headers=h, json={"name": "BCG", "data_type": "binary", "measure": "RR"}).json()
+    res = client.put(f"/api/projects/{pid}/ma/{a['id']}/rows", headers=h, json={"rows": BCG_ROWS + [{"label": "bad", "data": {"e1": 5}}]}).json()
+    assert round(res["result"]["overall"]["random"]["est_bt"], 4) == 0.4894 and res["result"]["errors"][0]["label"] == "bad"
+    client.patch(f"/api/projects/{pid}/ma/{a['id']}", headers=h, json={"settings": {"method": "DL", "hksj": True}})
+    assert client.get(f"/api/projects/{pid}/ma/{a['id']}", headers=h).json()["result"]["overall"]["hksj"] is True
+    assert "metafor" in client.get(f"/api/projects/{pid}/ma/{a['id']}/script?lang=r", headers=h).text
+    assert "meta esize" in client.get(f"/api/projects/{pid}/ma/{a['id']}/script?lang=stata", headers=h).text
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(client.get(f"/api/projects/{pid}/export/workbook", headers=h).content))
+    assert "GRADE SoF" in wb.sheetnames and "Meta-analysis" in wb.sheetnames
+    assert any("POOLED" in str(c.value) for c in wb["Meta-analysis"]["D"])
+
+
+def test_stopping_rules(client):
+    h = auth(client, "eve")
+    pid = client.post("/api/projects", headers=h, json={"name": "Stop", "reviewers_required": 1}).json()["id"]
+    many = "".join(RIS.replace("Exercise therapy", f"Exercise therapy variant {i}").replace("Diet and", f"Diet {i} and") for i in range(10))
+    upload(client, h, pid, "m.ris", many, "DB")
+    refs = client.get(f"/api/projects/{pid}/refs?limit=100", headers=h).json()["items"]
+    for r in refs[:6]:
+        client.post(f"/api/projects/{pid}/refs/{r['id']}/vote", headers=h,
+                    json={"stage": "ta", "decision": "include" if "Exercise" in r["title"] else "exclude"})
+    s = client.get(f"/api/projects/{pid}/stopping", headers=h).json()
+    assert s["screened"] == 6 and "model" in s and s["level"] == "continue"
+    assert client.post(f"/api/projects/{pid}/stopping/sample", headers=h).json()["pool"] == 14
+    for _ in range(14):
+        nx = client.get(f"/api/projects/{pid}/screen/next?order=stopcheck", headers=h).json()["ref"]
+        if not nx:
+            break
+        client.post(f"/api/projects/{pid}/refs/{nx['id']}/vote", headers=h, json={"stage": "ta", "decision": "exclude"})
+    s = client.get(f"/api/projects/{pid}/stopping", headers=h).json()
+    assert s["sample"]["drawn_screened"] == 14 and s["sample"]["relevant_in_sample"] == 0
+
+
+def test_desktop_local_session(client, monkeypatch):
+    assert client.post("/api/local-session").status_code == 404
+    monkeypatch.setenv("DQUEST_DESKTOP", "1")
+    # TestClient's peer is 'testclient', i.e. not loopback: must be refused
+    assert client.post("/api/local-session").status_code == 404
+    from dquest import api2
+    monkeypatch.setattr(api2, "_is_local", lambda request: True)
+    tok = client.post("/api/local-session").json()["token"]
+    assert client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()["username"] == "owner"
+    h = {"Authorization": f"Bearer {tok}"}
+    assert client.put("/api/desktop", headers=h, json={"share": True}).json()["restart_required"]
+    assert client.get("/api/desktop").json()["share"] is True
+
+
+@pytest.mark.skipif(not os.environ.get("DQUEST_LIVE"), reason="set DQUEST_LIVE=1 to call PubMed/OpenAlex")
+def test_live_sources(client):
+    h = auth(client, "live")
+    pid = client.post("/api/projects", headers=h, json={"name": "Live"}).json()["id"]
+    q = '"low back pain"[tiab] AND exercise[tiab] AND randomized controlled trial[pt] AND 2023[dp]'
+    c = client.post(f"/api/projects/{pid}/search/count", headers=h, json={"source": "pubmed", "query": q}).json()
+    assert c["count"] > 10
+    imp = client.post(f"/api/projects/{pid}/search/import", headers=h, json={"source": "pubmed", "query": q, "max_records": 30}).json()
+    assert imp["count"] == 30
+    oa = client.post(f"/api/projects/{pid}/search/import", headers=h,
+                     json={"source": "openalex", "query": "exercise therapy chronic low back pain randomized", "max_records": 250}).json()
+    assert oa["count"] == 250
+    refs = client.get(f"/api/projects/{pid}/refs?limit=400", headers=h).json()["items"]
+    assert sum(1 for r in refs if r["abstract"]) > 150 and sum(1 for r in refs if r["doi"]) > 200
+    imports = client.get(f"/api/projects/{pid}/imports", headers=h).json()
+    assert imports[0]["search_query"] == q and imports[0]["search_date"]

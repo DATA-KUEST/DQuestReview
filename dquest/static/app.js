@@ -1,14 +1,14 @@
-/* LitReview front end — plain JS, no build step. */
+/* DQuestReview front end — plain JS, no build step. */
 "use strict";
 
 const S = {
-  token: localStorage.getItem("lr_token") || "",
-  user: JSON.parse(localStorage.getItem("lr_user") || "null"),
+  token: localStorage.getItem("dq_token") || "",
+  user: JSON.parse(localStorage.getItem("dq_user") || "null"),
   project: null,
   ai: null,
   skip: { ta: [], ft: [] },
-  order: localStorage.getItem("lr_order") || "ml",
-  showAI: localStorage.getItem("lr_showai") !== "0",
+  order: localStorage.getItem("dq_order") || "ml",
+  showAI: localStorage.getItem("dq_showai") !== "0",
 };
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -46,7 +46,7 @@ const dl = (path) => `${P(path)}${path.includes("?") ? "&" : "?"}token=${encodeU
 function logout(silent) {
   if (!silent && S.token) fetch("/api/logout", { method: "POST", headers: { Authorization: "Bearer " + S.token } });
   S.token = ""; S.user = null;
-  localStorage.removeItem("lr_token"); localStorage.removeItem("lr_user");
+  localStorage.removeItem("dq_token"); localStorage.removeItem("dq_user");
   location.hash = "#/login";
 }
 
@@ -69,11 +69,20 @@ function highlight(text) {
 const pill = (s) => s ? `<span class="pill ${esc(s)}">${esc(String(s).replace("_", " "))}</span>` : "";
 
 /* ------------------------------------------------------------ routing */
-const TABS = [
-  ["overview", "Overview"], ["import", "Import"], ["duplicates", "Duplicates"], ["screen", "Title/abstract"],
-  ["fulltext", "Full text"], ["conflicts", "Conflicts"], ["rob", "Risk of bias"], ["extraction", "Data extraction"],
-  ["prisma", "PRISMA"], ["export", "Export"], ["settings", "Settings"],
-];
+// [key, label, module that must not be "off"]
+function projectTabs() {
+  const m = S.project.method, scoping = S.project.review_type === "scoping_review";
+  const tabs = [
+    ["overview", "Overview"], ["protocol", "Protocol"], ["import", "Import"], ["duplicates", "Duplicates"],
+    ["screen", "Title/abstract"], ["fulltext", "Full text"], ["conflicts", "Conflicts"],
+    ["rob", scoping ? "Critical appraisal" : "Risk of bias", "rob"], ["extraction", scoping ? "Data charting" : "Data extraction"],
+    ["meta", "Meta-analysis", "meta"], ["grade", "GRADE", "grade"], ["map", "Evidence map", "map"],
+    ["prisma", m.reporting === "PRISMA-ScR" ? "PRISMA-ScR flow" : "PRISMA flow"], ["reporting", "Reporting checklist"],
+    ["export", "Export"], ["settings", "Settings"],
+  ];
+  return tabs.filter(([, , mod]) => !mod || m.modules[mod] !== "off").map(([k, l, mod]) =>
+    [k, l + (mod && m.modules[mod] === "optional" ? ' <span class="muted small">(optional)</span>' : "")]);
+}
 
 window.addEventListener("hashchange", route);
 window.addEventListener("load", route);
@@ -83,6 +92,13 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   $("#userbox").innerHTML = S.user ? `${esc(S.user.display_name)} · <a href="#" id="lo">Sign out</a>` : "";
   if ($("#lo")) $("#lo").onclick = (e) => { e.preventDefault(); logout(); };
+  if (!S.token && !S.triedLocal) {  // desktop app: the person at this computer is signed in automatically
+    S.triedLocal = true;
+    try {
+      const r = await fetch("/api/local-session", { method: "POST" });
+      if (r.ok) { const d = await r.json(); S.token = d.token; S.user = d.user; localStorage.setItem("dq_token", S.token); localStorage.setItem("dq_user", JSON.stringify(S.user)); return route(); }
+    } catch {}
+  }
   if (!S.token) { $("#tabs").classList.add("hidden"); $("#crumb").textContent = ""; return viewAuth(); }
   if (!S.ai) S.ai = await api("GET", "/api/ai/status").catch(() => ({ llm_available: false }));
   if (parts[0] !== "p" || !parts[1]) {
@@ -90,16 +106,17 @@ async function route() {
     return viewProjects();
   }
   const pid = +parts[1], tab = parts[2] || "overview";
-  if (!S.project || S.project.id !== pid || tab === "settings" || tab === "overview") {
+  if (!S.project || S.project.id !== pid || ["settings", "overview", "protocol"].includes(tab)) {
     try { S.project = await api("GET", `/api/projects/${pid}`); } catch { location.hash = "#/"; return; }
   }
-  $("#crumb").innerHTML = `/ <b>${esc(S.project.name)}</b> <span class="muted small">(${S.project.my_role})</span>`;
+  $("#crumb").innerHTML = `/ <b>${esc(S.project.name)}</b> <span class="pill">${esc(S.project.method.name)}</span> <span class="muted small">(${S.project.my_role})</span>`;
   $("#tabs").classList.remove("hidden");
-  $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? "active" : ""}">${l}</a>`).join("");
+  $("#tabs").innerHTML = projectTabs().map(([k, l]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? "active" : ""}">${l}</a>`).join("");
   app.innerHTML = `<p class="muted">Loading…</p>`;
   const views = { overview: viewOverview, import: viewImport, duplicates: viewDuplicates, screen: () => viewScreen("ta"),
     fulltext: () => viewScreen("ft"), conflicts: viewConflicts, rob: viewRob, extraction: viewExtraction,
-    prisma: viewPrisma, export: viewExport, settings: viewSettings };
+    prisma: viewPrisma, export: viewExport, settings: viewSettings, protocol: viewProtocol, reporting: viewReporting,
+    grade: viewGrade, meta: viewMeta, map: viewMap };
   try { await (views[tab] || viewOverview)(); } catch (e) { console.error(e); }
 }
 const isOwner = () => S.project?.my_role === "owner";
@@ -107,7 +124,7 @@ const isOwner = () => S.project?.my_role === "owner";
 /* ------------------------------------------------------------ auth */
 function viewAuth() {
   app.innerHTML = `<div class="panel auth">
-    <h2>Sign in to LitReview</h2>
+    <h2>Sign in to DQuestReview</h2>
     <form id="f">
       <label>Username</label><input name="username" autocomplete="username" required>
       <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
@@ -127,7 +144,7 @@ function viewAuth() {
     const fd = Object.fromEntries(new FormData(e.target));
     const res = await api("POST", reg ? "/api/register" : "/api/login", fd);
     S.token = res.token; S.user = res.user;
-    localStorage.setItem("lr_token", S.token); localStorage.setItem("lr_user", JSON.stringify(S.user));
+    localStorage.setItem("dq_token", S.token); localStorage.setItem("dq_user", JSON.stringify(S.user));
     location.hash = "#/";
     route();
   };
@@ -135,26 +152,34 @@ function viewAuth() {
 
 /* ------------------------------------------------------------ projects */
 async function viewProjects() {
-  const ps = await api("GET", "/api/projects");
+  const [ps, M] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/methods")]);
+  S.methods = M;
+  const types = Object.entries(M.review_types);
   app.innerHTML = `<div class="grid g2">
     <div class="panel"><h2>Your reviews</h2>
       ${ps.length ? `<table>${ps.map((p) => `<tr class="click" data-id="${p.id}"><td><b>${esc(p.name)}</b><br>
-        <span class="muted small">${esc(p.description || p.question || "")}</span></td>
+        <span class="muted small">${esc(p.method.name)} · ${esc(p.method.reporting)}</span></td>
         <td class="small">${p.n_refs} records</td><td>${pill(p.my_role)}</td></tr>`).join("")}</table>`
-        : `<p class="muted">No reviews yet — create one to start.</p>`}
+        : `<p class="muted">No reviews yet. Create one to start.</p>`}
     </div>
     <div class="panel"><h2>New review</h2><form id="np">
       <label>Name</label><input name="name" required placeholder="e.g. Exercise for chronic low back pain">
-      <label>Review question</label><textarea name="question" placeholder="PICO / PECO question"></textarea>
-      <label>Reviewers per record</label><select name="reviewers_required"><option value="2">2 (dual screening)</option><option value="1">1 (single screening)</option><option value="3">3</option></select>
+      <label>Type of evidence synthesis</label>
+      <select name="review_type" id="rtype">${types.map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join("")}</select>
+      <div id="rtinfo" class="ai-box"></div>
       <div class="row" style="margin-top:14px"><button class="primary">Create</button></div></form></div></div>`;
+  const info = () => {
+    const t = M.review_types[$("#rtype").value];
+    const mods = Object.entries(t.modules).map(([k, v]) => `${{ rob: "Critical appraisal", grade: "GRADE", meta: "Meta-analysis", map: "Evidence map" }[k]}: <b>${v}</b>`).join(" · ");
+    $("#rtinfo").innerHTML = `<b>${esc(t.framework)}</b> question framework · reports to <b>${esc(t.reporting)}</b> · ${t.reviewers} reviewer(s) per record by default<br>
+      <span class="small">${mods}</span><ul class="small" style="margin:6px 0 0;padding-left:18px">${t.guidance.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>`;
+  };
+  $("#rtype").onchange = info; info();
   $$("tr[data-id]").forEach((tr) => (tr.onclick = () => (location.hash = `#/p/${tr.dataset.id}/overview`)));
   $("#np").onsubmit = async (e) => {
     e.preventDefault();
-    const fd = Object.fromEntries(new FormData(e.target));
-    fd.reviewers_required = +fd.reviewers_required;
-    const p = await api("POST", "/api/projects", fd);
-    location.hash = `#/p/${p.id}/settings`;
+    const p = await api("POST", "/api/projects", Object.fromEntries(new FormData(e.target)));
+    location.hash = `#/p/${p.id}/protocol`;
   };
 }
 
@@ -231,16 +256,17 @@ async function showRecord(rid) {
 /* ------------------------------------------------------------ import */
 async function viewImport() {
   const imps = await api("GET", P("/imports"));
-  app.innerHTML = `<div class="grid g2"><div class="panel"><h2>Import references</h2>
+  app.innerHTML = `<div class="grid g2"><div>${searchPanelHTML()}<div class="panel"><h2>Import a file</h2>
     <p class="muted small">RIS (EndNote, Zotero, Mendeley, Scopus, Embase, Web of Science), BibTeX, PubMed/MEDLINE (.nbib) or CSV. Import each database search as a separate file so the PRISMA diagram can count sources.</p>
     <form id="imf"><label>File(s)</label><input type="file" name="file" multiple required accept=".ris,.bib,.bibtex,.nbib,.txt,.csv,.tsv,.enw">
     <label>Source name</label><input name="source_name" placeholder="e.g. MEDLINE (Ovid), Embase, CENTRAL">
     <label>Source type (PRISMA)</label><select name="source_type"><option value="database">Database</option><option value="register">Register (e.g. ClinicalTrials.gov)</option><option value="other">Other (citation searching, websites…)</option></select>
-    <div class="row" style="margin-top:14px"><button class="primary">Import</button><span id="imst" class="muted"></span></div></form></div>
-    <div class="panel"><h2>Imported searches</h2>${imps.length ? `<table><tr><th>Source</th><th>Type</th><th>File</th><th>Records</th><th></th></tr>
-    ${imps.map((i) => `<tr><td>${esc(i.source_name)}</td><td>${esc(i.source_type)}</td><td class="small">${esc(i.filename)}</td><td>${i.record_count}</td>
+    <div class="row" style="margin-top:14px"><button class="primary">Import</button><span id="imst" class="muted"></span></div></form></div></div>
+    <div class="panel"><h2>Imported searches</h2>${imps.length ? `<table><tr><th>Source</th><th>Type</th><th>File / query</th><th>Records</th><th></th></tr>
+    ${imps.map((i) => `<tr><td>${esc(i.source_name)}</td><td>${esc(i.source_type)}</td><td class="small">${i.search_query ? `<code>${esc(i.search_query)}</code><br><span class="muted">${esc(i.search_date || "")}</span>` : esc(i.filename)}</td><td>${i.record_count}</td>
     <td>${isOwner() ? `<button class="danger small" data-del="${i.id}">Delete</button>` : ""}</td></tr>`).join("")}</table>
     <p><a href="#/p/${S.project.id}/duplicates">Next: remove duplicates ›</a></p>` : `<p class="muted">Nothing imported yet.</p>`}</div></div>`;
+  bindSearchPanel(viewImport);
   $("#imf").onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -311,12 +337,13 @@ async function viewScreen(stage) {
     <b>${stage === "ta" ? "Title & abstract screening" : "Full-text screening"}</b>
     <span class="muted small">${res.done_by_me} screened by you · ${res.remaining_for_me} left for you · ${res.eligible} eligible</span>
     <span class="spacer"></span>
-    <select id="ord" style="max-width:220px">${[["ml", "Order: most relevant first (ML)"], ["llm", "Order: Claude relevance"], ["random", "Order: random"], ["title", "Order: title"], ["year", "Order: year"]]
+    <select id="ord" style="max-width:220px">${[["ml", "Order: most relevant first (ML)"], ["llm", "Order: Claude relevance"], ["random", "Order: random"], ["title", "Order: title"], ["year", "Order: year"]].concat(stage === "ta" ? [["stopcheck", "Order: stopping-check sample"]] : [])
       .map(([k, l]) => `<option value="${k}" ${S.order === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     <button id="rerank" title="Retrain the relevance model on decisions made so far">↻ Re-rank</button>
     ${S.ai.llm_available && stage === "ta" ? `<button id="llm" title="Ask Claude to score the next 25 unscreened records against your criteria">✦ Claude score next 25</button>` : ""}
     <label class="small" style="margin:0;font-weight:400"><input type="checkbox" id="showai" ${S.showAI ? "checked" : ""}> show AI hints</label>
-    </div><div class="bar" style="margin-top:10px"><span style="width:${pct}%;background:var(--accent)"></span></div></div>`;
+    </div><div class="bar" style="margin-top:10px"><span style="width:${pct}%;background:var(--accent)"></span></div>
+    ${stage === "ta" ? `<div id="stoppanel" style="margin-top:10px"></div>` : `<div class="row" style="margin-top:10px"><button id="oapdf" title="Look up legal open-access copies via OpenAlex${" "}(and Unpaywall if you saved a contact email) and attach them">Find open-access PDFs</button><span class="muted small">for records at full-text stage without a PDF</span></div><div id="oares"></div>`}</div>`;
 
   if (!r) {
     app.innerHTML = toolbar + `<div class="panel screen-card"><h2>Nothing left for you here 🎉</h2>
@@ -422,8 +449,10 @@ function bindHistory(stage) {
   }));
 }
 function bindToolbar(stage) {
-  $("#ord").onchange = () => { S.order = $("#ord").value; localStorage.setItem("lr_order", S.order); viewScreen(stage); };
-  $("#showai").onchange = () => { S.showAI = $("#showai").checked; localStorage.setItem("lr_showai", S.showAI ? "1" : "0"); viewScreen(stage); };
+  if (stage === "ta") renderStopping($("#stoppanel"));
+  $("#oapdf") && ($("#oapdf").onclick = () => findOAPdfs($("#oapdf")));
+  $("#ord").onchange = () => { S.order = $("#ord").value; localStorage.setItem("dq_order", S.order); viewScreen(stage); };
+  $("#showai").onchange = () => { S.showAI = $("#showai").checked; localStorage.setItem("dq_showai", S.showAI ? "1" : "0"); viewScreen(stage); };
   $("#rerank").onclick = async () => {
     const r = await api("POST", P("/rank/ml"));
     toast(`Re-ranked ${r.scored} records — ${r.mode}`, 4500);
@@ -656,6 +685,7 @@ function fieldManager(F) {
 /* ------------------------------------------------------------ PRISMA */
 function prismaSVG(d) {
   const ex = d.extra || {};
+  const scr = d.reporting === "PRISMA-ScR", Rp = scr ? "Full-text sources" : "Reports", rp = scr ? "full-text sources" : "reports";
   const W = 900, colL = 110, colR = 520, bw = 340, lh = 17, pad = 10;
   const boxes = [];
   const box = (x, y, lines, bold0 = false) => {
@@ -680,17 +710,17 @@ function prismaSVG(d) {
   const b1 = box(colL, y, [`Records screened (n = ${screened})`].concat(d.ta_pending ? [`  awaiting decision (n = ${d.ta_pending})`] : []));
   const b2 = box(colR, y, [`Records excluded (n = ${d.ta_excluded})`]);
   y += Math.max(b1.h, b2.h) + 40;
-  const c1 = box(colL, y, [`Reports sought for retrieval (n = ${d.sought})`]);
-  const c2 = box(colR, y, [`Reports not retrieved (n = ${d.not_retrieved})`]);
+  const c1 = box(colL, y, [`${Rp} sought for retrieval (n = ${d.sought})`]);
+  const c2 = box(colR, y, [`${Rp} not retrieved (n = ${d.not_retrieved})`]);
   y += Math.max(c1.h, c2.h) + 40;
-  const exLines = ["Reports excluded:"].concat(d.ft_excluded.flatMap((e) => wrap(`  ${e.reason} (n = ${e.n})`)));
+  const exLines = [`${Rp} excluded:`].concat(d.ft_excluded.flatMap((e) => wrap(`  ${e.reason} (n = ${e.n})`)));
   if (!d.ft_excluded.length) exLines.push("  (none yet)");
-  const d1 = box(colL, y, [`Reports assessed for eligibility (n = ${d.assessed})`].concat(d.ft_pending ? [`  awaiting decision (n = ${d.ft_pending})`] : []));
+  const d1 = box(colL, y, [`${Rp} assessed for eligibility (n = ${d.assessed})`].concat(d.ft_pending ? [`  awaiting decision (n = ${d.ft_pending})`] : []));
   const d2 = box(colR, y, exLines);
   y += Math.max(d1.h, d2.h) + 40;
   const reports = ex.reports_included !== undefined && ex.reports_included !== "" ? ex.reports_included : d.included;
   const studies = ex.studies_included !== undefined && ex.studies_included !== "" ? ex.studies_included : d.included;
-  const e1 = box(colL, y, [`Studies included in review (n = ${studies})`, `Reports of included studies (n = ${reports})`]);
+  const e1 = box(colL, y, scr ? [`Sources of evidence included (n = ${studies})`].concat(+reports !== +studies ? [`Reports of included sources (n = ${reports})`] : []) : [`Studies included in review (n = ${studies})`, `Reports of included studies (n = ${reports})`]);
   e1.h = boxes[boxes.length - 1].h = Math.max(e1.h, 90);
   y += e1.h + 20;
   const arrows = [[a1, b1, "v"], [b1, c1, "v"], [c1, d1, "v"], [d1, e1, "v"], [a1, a2, "h"], [b1, b2, "h"], [c1, c2, "h"], [d1, d2, "h"]];
@@ -710,7 +740,7 @@ async function viewPrisma() {
   const d = await api("GET", P("/prisma"));
   const ex = d.extra || {};
   const svg = prismaSVG(d);
-  app.innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">PRISMA 2020 flow diagram</h2><span class="spacer"></span>
+  app.innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">${d.reporting === "PRISMA-ScR" ? "PRISMA-ScR flow diagram (selection of sources of evidence)" : "PRISMA 2020 flow diagram"}</h2><span class="spacer"></span>
     <button id="dsvg">Download SVG</button><button id="dpng">Download PNG</button><a class="btn" href="${dl("/export/prisma?fmt=csv")}">Counts (CSV)</a></div>
     <p class="muted small">Counts update live from imports, de-duplication and screening decisions. Full-text exclusions use the reviewers' reasons; “${esc("Full text not retrievable")}” is counted as not retrieved.</p>
     <div class="prisma-wrap">${svg}</div></div>
@@ -742,61 +772,16 @@ async function viewPrisma() {
 function viewExport() {
   const item = (title, desc, links) => `<div class="panel"><h3>${title}</h3><p class="muted small">${desc}</p><div class="row">${links.map(([l, h]) => `<a class="btn" href="${dl(h)}">${l}</a>`).join("")}</div></div>`;
   app.innerHTML = `<div class="grid g2">
-    ${item("Complete workbook", "One Excel file with PRISMA counts, screening decisions per reviewer, data extraction and risk of bias.", [["Excel (.xlsx)", "/export/workbook"]])}
+    ${item("Complete workbook", "One Excel file with flow-diagram counts, screening decisions, extraction, appraisal, meta-analysis, GRADE and the reporting checklist.", [["Excel (.xlsx)", "/export/workbook"]])}
     ${item("Screening log", "Every unique record with title/abstract and full-text status, each reviewer's votes and reasons, and AI scores.", [["CSV", "/export/screening?fmt=csv"], ["Excel", "/export/screening?fmt=xlsx"]])}
     ${item("Data extraction table", "One row per study per reviewer (plus consensus rows).", [["CSV", "/export/extraction?fmt=csv"], ["Excel", "/export/extraction?fmt=xlsx"], ["Consensus only (CSV)", "/export/extraction?fmt=csv&consensus_only=true"], ["Consensus only (Excel)", "/export/extraction?fmt=xlsx&consensus_only=true"]])}
     ${item("Risk of bias", "Long format: study × reviewer × domain with judgment and support.", [["CSV", "/export/rob?fmt=csv"], ["Excel", "/export/rob?fmt=xlsx"]])}
     ${item("PRISMA counts", "Numbers for every box of the PRISMA 2020 flow diagram.", [["CSV", "/export/prisma?fmt=csv"], ["Excel", "/export/prisma?fmt=xlsx"]])}
+    ${S.project.method.modules.meta !== "off" ? item("Meta-analysis", "Study-level data and effects with pooled results for every analysis; R (meta/metafor) and Stata scripts are on the Meta-analysis tab.", [["CSV", "/export/meta?fmt=csv"], ["Excel", "/export/meta?fmt=xlsx"]]) : ""}
+    ${S.project.method.modules.grade !== "off" ? item("GRADE summary of findings", "Certainty of evidence per outcome with reasons for rating down or up.", [["CSV", "/export/grade?fmt=csv"], ["Excel", "/export/grade?fmt=xlsx"]]) : ""}
+    ${item(`${esc(S.project.method.reporting)} checklist`, "Reporting checklist with status and manuscript location for each item.", [["CSV", "/export/reporting?fmt=csv"], ["Excel", "/export/reporting?fmt=xlsx"]])}
     ${item("Included studies", "References of included studies for your reference manager.", [["RIS", "/export/included.ris"]])}
   </div>`;
 }
 
 /* ------------------------------------------------------------ settings */
-function viewSettings() {
-  const p = S.project, own = isOwner();
-  const dis = own ? "" : "disabled";
-  app.innerHTML = `<div class="grid g2"><div class="panel"><h2>Review protocol</h2><form id="sf">
-    <label>Name</label><input name="name" value="${esc(p.name)}" ${dis}>
-    <label>Description</label><input name="description" value="${esc(p.description)}" ${dis}>
-    <label>Review question</label><textarea name="question" ${dis}>${esc(p.question)}</textarea>
-    <label>Inclusion criteria <span class="hint">used by ML ranking and Claude</span></label><textarea name="criteria_include" rows="4" ${dis}>${esc(p.criteria_include)}</textarea>
-    <label>Exclusion criteria</label><textarea name="criteria_exclude" rows="3" ${dis}>${esc(p.criteria_exclude)}</textarea>
-    <label>Highlight — inclusion terms <span class="hint">comma-separated, * wildcard, e.g. random*, trial, low back pain</span></label><input name="highlight_include" value="${esc(p.highlight_include)}" ${dis}>
-    <label>Highlight — exclusion terms</label><input name="highlight_exclude" value="${esc(p.highlight_exclude)}" ${dis}>
-    <label>Exclusion reasons <span class="hint">one per line; keys 1–9 select them while screening</span></label><textarea name="exclusion_reasons" rows="6" ${dis}>${esc(p.exclusion_reasons.join("\n"))}</textarea>
-    <div class="grid g2"><div><label>Reviewers per record</label><select name="reviewers_required" ${dis}>${[1, 2, 3].map((n) => `<option ${p.reviewers_required === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-    <div><label>Blind mode</label><select name="blind" ${dis}><option value="1" ${p.blind ? "selected" : ""}>On — reviewers can't see each other's decisions</option><option value="0" ${!p.blind ? "selected" : ""}>Off — decisions visible to all</option></select></div></div>
-    ${own ? `<div class="row" style="margin-top:14px"><button class="primary">Save settings</button></div>` : ""}</form></div>
-    <div><div class="panel"><h2>Team</h2><table>${p.members.map((m) => `<tr><td>${esc(m.display_name)} <span class="muted small">@${esc(m.username)}</span></td><td>${pill(m.role)}</td>
-      <td>${own && m.id !== S.user.id ? `<button class="small danger" data-rm="${m.id}">Remove</button>` : ""}</td></tr>`).join("")}</table>
-      ${own ? `<form id="mf" class="row" style="margin-top:10px"><input name="username" placeholder="Username of a registered user" required>
-      <select name="role" style="max-width:130px"><option value="reviewer">Reviewer</option><option value="owner">Owner</option></select><button>Add</button></form>
-      <p class="muted small">Teammates create their own account on this server's sign-in page, then you add them here. Owners resolve conflicts, set consensus, and edit forms.</p>` : ""}</div>
-      <div class="panel"><h2>AI assistance</h2><p class="small">Local ML ranking: <b>always on</b> — TF-IDF + logistic regression retrained from your decisions (“↻ Re-rank”).</p>
-      <p class="small">Claude (${esc(S.ai.model || "")}): ${S.ai.llm_available ? "<b>available</b> — relevance scoring with reasons and extraction suggestions." : "<b>not configured</b> — start the server with ANTHROPIC_API_KEY set to enable."}</p>
-      <p class="muted small">AI output is advisory only and never counts as a reviewer vote.</p></div>
-      ${own ? `<div class="panel"><h2>Danger zone</h2><button class="danger" id="delp">Delete this review</button></div>` : ""}</div></div>`;
-  if (!own) return;
-  $("#sf").onsubmit = async (e) => {
-    e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.target));
-    f.exclusion_reasons = f.exclusion_reasons.split("\n").map((x) => x.trim()).filter(Boolean);
-    f.reviewers_required = +f.reviewers_required;
-    f.blind = f.blind === "1";
-    await api("PATCH", `/api/projects/${p.id}`, f);
-    toast("Settings saved");
-    S.project = null;
-    route();
-  };
-  $("#mf").onsubmit = async (e) => {
-    e.preventDefault();
-    await api("POST", P("/members"), Object.fromEntries(new FormData(e.target)));
-    S.project = null; route();
-  };
-  $$("[data-rm]").forEach((b) => (b.onclick = async () => { await api("DELETE", P(`/members/${b.dataset.rm}`)); S.project = null; route(); }));
-  $("#delp").onclick = async () => {
-    if (prompt(`Type the review name to delete it permanently:\n${p.name}`) !== p.name) return;
-    await api("DELETE", `/api/projects/${p.id}`);
-    location.hash = "#/";
-  };
-}

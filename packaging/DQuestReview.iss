@@ -1,0 +1,39 @@
+; Inno Setup script for the DQuestReview Windows installer.
+; Build after PyInstaller:  iscc /DAppVersion=1.0.0 packaging\DQuestReview.iss
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+
+[Setup]
+AppId={{4F0BDC85-5777-547F-A20F-8F3F6975DE44}
+AppName=DQuestReview
+AppVersion={#AppVersion}
+AppPublisher=DATA-KUEST
+DefaultDirName={autopf}\DQuestReview
+DefaultGroupName=DQuestReview
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=..\dist
+OutputBaseFilename=DQuestReview-Setup-{#AppVersion}
+SetupIconFile=..\dquest\static\dquest.ico
+UninstallDisplayIcon={app}\DQuestReview.exe
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "..\dist\DQuestReview\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\DQuestReview"; Filename: "{app}\DQuestReview.exe"
+Name: "{group}\Uninstall DQuestReview"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\DQuestReview"; Filename: "{app}\DQuestReview.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\DQuestReview.exe"; Description: "Start DQuestReview"; Flags: nowait postinstall skipifsilent
+
+; Review data in %APPDATA%\DQuestReview is kept on uninstall on purpose.

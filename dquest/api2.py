@@ -1,0 +1,597 @@
+"""Review methods, reporting checklists, GRADE, meta-analysis, literature search, open-access PDFs,
+stopping rules, per-user settings and desktop-mode endpoints."""
+import io
+import json
+import math
+import os
+import random
+import secrets
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel
+from scipy import stats
+
+from . import ai, db, meta, methods, sources
+from . import main as M
+
+router = APIRouter()
+cu = M.current_user
+
+
+# ======================================================================= review methods
+@router.get("/api/methods")
+def get_methods():
+    return {"review_types": {k: {"name": v["name"], "framework": v["framework"], "reporting": v["reporting"],
+                                 "modules": v["modules"], "reviewers": v["reviewers"], "guidance": v["guidance"]}
+                             for k, v in methods.REVIEW_TYPES.items()},
+            "frameworks": methods.FRAMEWORKS}
+
+
+# ======================================================================= reporting checklist
+@router.get("/api/projects/{pid}/reporting")
+def reporting(pid: int, user=Depends(cu)):
+    p = M.membership(pid, user)
+    name = methods.review_type(p.get("review_type"))["reporting"]
+    saved = {r["item"]: r for r in db.rows("SELECT * FROM reporting_items WHERE project_id=? AND checklist=?", (pid, name))}
+    items = [{"item": i, "section": sec, "topic": t, "text": txt,
+              "status": saved.get(i, {}).get("status", ""), "location": saved.get(i, {}).get("location", "")}
+             for i, sec, t, txt in methods.CHECKLISTS[name]]
+    return {"checklist": name, "items": items}
+
+
+class ItemIn(BaseModel):
+    status: str = ""
+    location: str = ""
+
+
+@router.put("/api/projects/{pid}/reporting/{item}")
+def save_item(pid: int, item: str, body: ItemIn, user=Depends(cu)):
+    p = M.membership(pid, user)
+    name = methods.review_type(p.get("review_type"))["reporting"]
+    if item not in {i[0] for i in methods.CHECKLISTS[name]} or body.status not in ("", "done", "partial", "na"):
+        raise HTTPException(400, "Unknown item or status")
+    db.execute("INSERT INTO reporting_items(project_id, checklist, item, status, location) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(project_id, checklist, item) DO UPDATE SET status=excluded.status, location=excluded.location",
+               (pid, name, item, body.status, body.location.strip()))
+    return {"ok": True}
+
+
+# ======================================================================= GRADE
+GRADE_DOMAINS = ["risk_of_bias", "inconsistency", "indirectness", "imprecision", "publication_bias"]
+GRADE_UPGRADES = ["large_effect", "dose_response", "confounding"]
+CERTAINTY = {4: "High", 3: "Moderate", 2: "Low", 1: "Very low"}
+
+
+def grade_certainty(d: dict) -> dict:
+    start = 4 if d.get("design", "rct") == "rct" else 2
+    down = sum(min(2, max(0, int(d.get("domains", {}).get(k, {}).get("level", 0) or 0))) for k in GRADE_DOMAINS)
+    up = sum(min(2 if k == "large_effect" else 1, max(0, int(d.get("upgrades", {}).get(k, 0) or 0))) for k in GRADE_UPGRADES)
+    level = max(1, min(4, start - down + up))
+    return {"start": start, "downgrade": down, "upgrade": up, "level": level, "certainty": CERTAINTY[level],
+            "symbols": "⊕" * level + "◯" * (4 - level)}
+
+
+@router.get("/api/projects/{pid}/grade")
+def grade_list(pid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    out = []
+    for g in db.rows("SELECT * FROM grade_outcomes WHERE project_id=? ORDER BY position, id", (pid,)):
+        d = json.loads(g["data"])
+        out.append({"id": g["id"], **d, **grade_certainty(d)})
+    return out
+
+
+class GradeIn(BaseModel):
+    data: dict
+
+
+@router.post("/api/projects/{pid}/grade")
+def grade_add(pid: int, body: GradeIn, user=Depends(cu)):
+    M.membership(pid, user)
+    if not str(body.data.get("outcome", "")).strip():
+        raise HTTPException(400, "Outcome name required")
+    pos = db.row("SELECT COALESCE(MAX(position),0)+1 n FROM grade_outcomes WHERE project_id=?", (pid,))["n"]
+    cur = db.execute("INSERT INTO grade_outcomes(project_id, data, position) VALUES (?,?,?)", (pid, json.dumps(body.data), pos))
+    return {"id": cur.lastrowid}
+
+
+@router.put("/api/projects/{pid}/grade/{gid}")
+def grade_save(pid: int, gid: int, body: GradeIn, user=Depends(cu)):
+    M.membership(pid, user)
+    db.execute("UPDATE grade_outcomes SET data=? WHERE id=? AND project_id=?", (json.dumps(body.data), gid, pid))
+    return {"ok": True}
+
+
+@router.delete("/api/projects/{pid}/grade/{gid}")
+def grade_delete(pid: int, gid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    db.execute("DELETE FROM grade_outcomes WHERE id=? AND project_id=?", (gid, pid))
+    return {"ok": True}
+
+
+LEVEL_TXT = {0: "Not serious", 1: "Serious (−1)", 2: "Very serious (−2)"}
+
+
+def grade_rows(pid, user):
+    out = [["Outcome", "Importance", "No. of studies", "Participants", "Design", "Risk of bias", "Inconsistency",
+            "Indirectness", "Imprecision", "Publication bias", "Upgrades", "Relative effect (95% CI)",
+            "Absolute effect", "Certainty", "Footnotes / reasons"]]
+    for g in grade_list(pid, user):
+        dom = g.get("domains", {})
+        ups = [k.replace("_", " ") + f" (+{g['upgrades'][k]})" for k in GRADE_UPGRADES if int(g.get("upgrades", {}).get(k, 0) or 0)]
+        notes = [f"{k.replace('_', ' ').capitalize()}: {dom[k].get('reason')}" for k in GRADE_DOMAINS if dom.get(k, {}).get("reason")]
+        if g.get("footnotes"):
+            notes.append(g["footnotes"])
+        out.append([g.get("outcome"), g.get("importance", ""), g.get("n_studies", ""), g.get("n_participants", ""),
+                    "Randomised trials" if g.get("design", "rct") == "rct" else "Observational studies"]
+                   + [LEVEL_TXT[int(dom.get(k, {}).get("level", 0) or 0)] for k in GRADE_DOMAINS]
+                   + ["; ".join(ups) or "None", g.get("effect_relative", ""), g.get("effect_absolute", ""),
+                      f"{g['symbols']} {g['certainty']}", " | ".join(notes)])
+    return out
+
+
+# ======================================================================= meta-analysis
+class AnalysisIn(BaseModel):
+    name: Optional[str] = None
+    data_type: Optional[str] = None
+    measure: Optional[str] = None
+    settings: Optional[dict] = None
+
+
+def _analysis(pid, aid):
+    a = db.row("SELECT * FROM ma_analyses WHERE id=? AND project_id=?", (aid, pid))
+    if not a:
+        raise HTTPException(404, "Analysis not found")
+    a["settings"] = json.loads(a["settings"] or "{}")
+    a["rows"] = [dict(r, data=json.loads(r["data"])) for r in
+                 db.rows("SELECT * FROM ma_rows WHERE analysis_id=? ORDER BY position, id", (aid,))]
+    return a
+
+
+@router.get("/api/projects/{pid}/ma")
+def ma_list(pid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    return {"analyses": db.rows("SELECT a.id, a.name, a.data_type, a.measure, (SELECT COUNT(*) FROM ma_rows r WHERE r.analysis_id=a.id) AS k "
+                                "FROM ma_analyses a WHERE project_id=? ORDER BY id", (pid,)),
+            "measures": meta.MEASURES, "inputs": meta.INPUTS}
+
+
+@router.post("/api/projects/{pid}/ma")
+def ma_create(pid: int, body: AnalysisIn, user=Depends(cu)):
+    p = M.membership(pid, user)
+    if body.data_type not in meta.MEASURES or body.measure not in meta.MEASURES.get(body.data_type, {}):
+        raise HTTPException(400, "Choose a valid data type and effect measure")
+    settings = {"method": "REML", "hksj": False} | (body.settings or {})
+    cur = db.execute("INSERT INTO ma_analyses(project_id, name, data_type, measure, settings) VALUES (?,?,?,?,?)",
+                     (pid, (body.name or "").strip() or "Analysis", body.data_type, body.measure, json.dumps(settings)))
+    aid = cur.lastrowid
+    # one row per included study; prevalence data pre-filled from extraction where available
+    inc = M._included(p)
+    ext = {}
+    if body.data_type == "proportion":
+        fields = {f["name"].lower(): f["id"] for f in db.rows("SELECT id, name FROM extraction_fields WHERE project_id=?", (pid,))}
+        fx = next((fields[k] for k in fields if "number of cases" in k or k.startswith("events")), None)
+        fn = next((fields[k] for k in fields if k.startswith("sample size")), None)
+        if fx and fn:
+            for e in db.rows("SELECT ref_id, user_id, data FROM extractions WHERE ref_id IN (%s) ORDER BY user_id" %
+                             (",".join(str(r["id"]) for r in inc) or "NULL")):
+                d = json.loads(e["data"])
+                if e["ref_id"] not in ext or e["user_id"] == 0:
+                    ext[e["ref_id"]] = {"x": d.get(str(fx), ""), "n": d.get(str(fn), "")}
+    for i, r in enumerate(inc):
+        db.execute("INSERT INTO ma_rows(analysis_id, ref_id, label, data, position) VALUES (?,?,?,?,?)",
+                   (aid, r["id"], M.study_label(r), json.dumps(ext.get(r["id"], {})), i))
+    return {"id": aid}
+
+
+@router.get("/api/projects/{pid}/ma/{aid}")
+def ma_get(pid: int, aid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    a = _analysis(pid, aid)
+    a["result"] = meta.run(a["data_type"], a["measure"], a["rows"], a["settings"].get("method", "REML"), a["settings"].get("hksj", False))
+    return a
+
+
+@router.patch("/api/projects/{pid}/ma/{aid}")
+def ma_update(pid: int, aid: int, body: AnalysisIn, user=Depends(cu)):
+    M.membership(pid, user)
+    a = _analysis(pid, aid)
+    if body.name is not None:
+        db.execute("UPDATE ma_analyses SET name=? WHERE id=?", (body.name.strip() or "Analysis", aid))
+    if body.measure is not None:
+        if body.measure not in meta.MEASURES[a["data_type"]]:
+            raise HTTPException(400, "Measure does not fit this data type")
+        db.execute("UPDATE ma_analyses SET measure=? WHERE id=?", (body.measure, aid))
+    if body.settings is not None:
+        st = a["settings"] | body.settings
+        if st.get("method") not in ("REML", "DL", "FE"):
+            raise HTTPException(400, "method must be REML, DL or FE")
+        db.execute("UPDATE ma_analyses SET settings=? WHERE id=?", (json.dumps(st), aid))
+    return {"ok": True}
+
+
+@router.delete("/api/projects/{pid}/ma/{aid}")
+def ma_delete(pid: int, aid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    db.execute("DELETE FROM ma_analyses WHERE id=? AND project_id=?", (aid, pid))
+    return {"ok": True}
+
+
+class RowsIn(BaseModel):
+    rows: list
+
+
+@router.put("/api/projects/{pid}/ma/{aid}/rows")
+def ma_rows(pid: int, aid: int, body: RowsIn, user=Depends(cu)):
+    M.membership(pid, user)
+    _analysis(pid, aid)
+    conn = db.get_conn()
+    conn.execute("DELETE FROM ma_rows WHERE analysis_id=?", (aid,))
+    for i, r in enumerate(body.rows):
+        label = str(r.get("label", "")).strip()
+        if not label:
+            continue
+        data = {k: str(v).strip() for k, v in (r.get("data") or {}).items()}
+        conn.execute("INSERT INTO ma_rows(analysis_id, ref_id, label, subgroup, included, data, position) VALUES (?,?,?,?,?,?,?)",
+                     (aid, r.get("ref_id"), label, str(r.get("subgroup", "")).strip(), 1 if r.get("included", True) else 0, json.dumps(data), i))
+    conn.commit()
+    return ma_get(pid, aid, user)
+
+
+@router.get("/api/projects/{pid}/ma/{aid}/script")
+def ma_script(pid: int, aid: int, lang: str = "r", user=Depends(cu)):
+    M.membership(pid, user)
+    a = _analysis(pid, aid)
+    fn = meta.r_script if lang == "r" else meta.stata_script
+    text = fn(a["name"], a["data_type"], a["measure"], a["rows"], a["settings"].get("method", "REML"), a["settings"].get("hksj", False))
+    safe = "".join(c if c.isalnum() else "_" for c in a["name"])[:40]
+    ext = "R" if lang == "r" else "do"
+    return Response(text, media_type="text/plain", headers={"Content-Disposition": f'attachment; filename="{safe}.{ext}"'})
+
+
+def _fmt(x, pct=False):
+    if x is None:
+        return ""
+    return f"{100 * x:.1f}" if pct else (f"{x:.3f}" if abs(x) < 100 else f"{x:.1f}")
+
+
+def ma_rows_export(pid, user):
+    out = [["Analysis", "Measure", "Model", "Study", "Subgroup", "Estimate", "95% CI lower", "95% CI upper", "Weight (random) %",
+            "Weight (fixed) %"]]
+    for a in db.rows("SELECT id FROM ma_analyses WHERE project_id=? ORDER BY id", (pid,)):
+        r = ma_get(pid, a["id"], user)
+        res, pct = r["result"], r["data_type"] == "proportion"
+        model = {"REML": "Random effects (REML)", "DL": "Random effects (DerSimonian–Laird)", "FE": "Fixed effect (inverse variance)"}[r["settings"].get("method", "REML")]
+        if r["settings"].get("hksj"):
+            model += " + Hartung–Knapp"
+        for s in res["studies"]:
+            out.append([r["name"], res["measure_name"], model, s["label"], s["subgroup"], _fmt(s["est"], pct), _fmt(s["lo"], pct),
+                        _fmt(s["hi"], pct), f"{s['w_random']:.1f}", f"{s['w_fixed']:.1f}"])
+        ov = res.get("overall")
+        if ov:
+            key = "fixed" if r["settings"].get("method") == "FE" else "random"
+            m = ov[key]
+            out.append([r["name"], res["measure_name"], model, "POOLED", "", _fmt(m["est_bt"], pct), _fmt(m["lo_bt"], pct), _fmt(m["hi_bt"], pct), "100", ""])
+            out.append([r["name"], "", "", f"Heterogeneity: Q={ov['Q']:.2f}, df={ov['df']}, p={ov['pQ'] if ov['pQ'] is None else round(ov['pQ'], 4)}, "
+                        f"I²={ov['I2']:.1f}%, τ²={ov['tau2']:.4f}" + (f"; 95% prediction interval {_fmt(m.get('pi_lo_bt'), pct)} to {_fmt(m.get('pi_hi_bt'), pct)}" if m.get("pi_lo_bt") is not None else ""),
+                        "", "", "", "", "", ""])
+        out.append([])
+    return out
+
+
+# ======================================================================= literature search import
+class SearchIn(BaseModel):
+    source: str              # pubmed | openalex
+    query: str
+    max_records: int = 5000
+    source_name: str = ""
+
+
+def _email(user):
+    return db.get_setting(f"user:{user['id']}:email", "") or ""
+
+
+def _oa_key(user):
+    return db.get_setting(f"user:{user['id']}:openalex_key", "") or ""
+
+
+@router.post("/api/projects/{pid}/search/count")
+def search_count(pid: int, body: SearchIn, user=Depends(cu)):
+    M.membership(pid, user)
+    if not body.query.strip():
+        raise HTTPException(400, "Enter a search query")
+    try:
+        if body.source == "pubmed":
+            return sources.pubmed_count(body.query, _email(user))
+        if body.source == "openalex":
+            out = sources.openalex_count(body.query, _email(user), _oa_key(user))
+            if not _oa_key(user) and out["count"] > 10000:
+                out["note"] = "OpenAlex allows 10,000 records per search without an API key; add a free key in Settings to import more."
+            return out
+    except sources.SourceError as e:
+        raise HTTPException(502, str(e))
+    raise HTTPException(400, "Unknown source")
+
+
+@router.post("/api/projects/{pid}/search/import")
+def search_import(pid: int, body: SearchIn, user=Depends(cu)):
+    M.membership(pid, user)
+    n = max(1, min(20000, body.max_records))
+    try:
+        if body.source == "pubmed":
+            recs, name = sources.pubmed_fetch(body.query, n, _email(user)), body.source_name or "PubMed"
+        elif body.source == "openalex":
+            recs, name = sources.openalex_fetch(body.query, n, _email(user), _oa_key(user)), body.source_name or "OpenAlex"
+        else:
+            raise HTTPException(400, "Unknown source")
+    except sources.SourceError as e:
+        raise HTTPException(502, str(e))
+    if not recs:
+        raise HTTPException(400, "The search returned no records")
+    cur = db.execute("INSERT INTO imports(project_id, filename, source_name, source_type, record_count, search_query, search_date) "
+                     "VALUES (?,?,?,?,?,?,?)", (pid, f"{body.source} search", name, "database", len(recs), body.query.strip(),
+                                                date.today().isoformat()))
+    iid = cur.lastrowid
+    conn = db.get_conn()
+    conn.executemany(f"INSERT INTO refs(project_id, import_id, {M.FIELDS_SQL}) VALUES (?,?,{','.join('?' * len(M.parsers.FIELDS))})",
+                     [(pid, iid, *[r[f] for f in M.parsers.FIELDS]) for r in recs])
+    conn.commit()
+    try:
+        M.rank_ml(pid, user)
+    except Exception:
+        pass
+    return {"import_id": iid, "count": len(recs)}
+
+
+# ======================================================================= open-access PDFs
+def _store_pdf(pid, rid, data: bytes, name: str):
+    (M.pdf_dir() / f"{pid}_{rid}.pdf").write_bytes(data)
+    text = ""
+    try:
+        from pypdf import PdfReader
+        text = "\n".join((pg.extract_text() or "") for pg in PdfReader(io.BytesIO(data)).pages)
+    except Exception:
+        pass
+    db.execute("UPDATE refs SET pdf_name=?, fulltext=? WHERE id=?", (name, text, rid))
+
+
+class FindIn(BaseModel):
+    limit: int = 40
+
+
+@router.post("/api/projects/{pid}/pdfs/find")
+def find_pdfs(pid: int, body: FindIn, user=Depends(cu)):
+    p = M.membership(pid, user)
+    email = _email(user)
+    cands = [r for r in M.project_state(p).values() if r["ta_status"] == "include" and not r["pdf_name"]]
+    no_doi = [r for r in cands if not r["doi"]]
+    cands = [r for r in cands if r["doi"]][: max(1, min(200, body.limit))]
+
+    def work(r):
+        info = sources.oa_pdf_candidates(r["doi"], email)
+        for url in info["pdf_urls"][:4]:
+            try:
+                return r, sources.download_pdf(url), url, info["landing"]
+            except sources.SourceError:
+                continue
+        return r, None, None, info["landing"]
+
+    found, missing = [], []
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for r, data, url, landing in ex.map(work, cands):
+            if data:
+                _store_pdf(pid, r["id"], data, f"{r['doi'].replace('/', '_')}.pdf")
+                found.append({"id": r["id"], "title": r["title"], "url": url})
+            else:
+                missing.append({"id": r["id"], "title": r["title"], "landing": landing})
+    return {"checked": len(cands), "found": found, "missing": missing,
+            "no_doi": [{"id": r["id"], "title": r["title"]} for r in no_doi]}
+
+
+# ======================================================================= stopping rules
+def _relevant(r):
+    if r["ta_status"] == "include":
+        return True
+    return r["ta_status"] in ("in_progress", "conflict") and any(v["decision"] != "exclude" for v in r["_votes"]["ta"])
+
+
+def _seen(r):
+    return bool(r["_votes"]["ta"]) or bool(r["ta_final"])
+
+
+@router.get("/api/projects/{pid}/stopping")
+def stopping(pid: int, target: float = 0.95, alpha: float = 0.05, user=Depends(cu)):
+    p = M.membership(pid, user)
+    target = min(0.99, max(0.5, target))
+    state = M.project_state(p)
+    recs = list(state.values())
+    seen = [r for r in recs if _seen(r)]
+    found = sum(_relevant(r) for r in seen)
+    out = {"total": len(recs), "screened": len(seen), "unscreened": len(recs) - len(seen), "relevant_found": found,
+           "target": target, "alpha": alpha}
+
+    # 1) model-based estimate of relevant records still unscreened
+    labels = {r["id"]: int(_relevant(r)) for r in seen}
+    criteria = " ".join(filter(None, [p["question"], M.project_question_text(p), p["criteria_include"]]))
+    est = None
+    try:
+        est = ai.ml_estimate(recs, labels, criteria, cache_key=(str(db.db_path()), pid))
+    except Exception:
+        est = None
+    if est:
+        lo, hi = max(0.0, est["expected"] - 1.96 * est["sd"]), est["expected"] + 1.96 * est["sd"]
+        out["model"] = {"expected_remaining": round(est["expected"], 1), "range": [round(lo, 1), round(hi, 1)],
+                        "estimated_recall": round(found / (found + est["expected"]), 3) if found + est["expected"] > 0 else None}
+
+    # 2) consecutive irrelevant decisions (most recent first, all reviewers)
+    votes = db.rows("SELECT v.decision FROM votes v JOIN refs r ON r.id=v.ref_id WHERE r.project_id=? AND v.stage='ta' "
+                    "AND r.duplicate_of IS NULL ORDER BY v.created_at DESC, v.id DESC", (pid,))
+    run = 0
+    for v in votes:
+        if v["decision"] != "exclude":
+            break
+        run += 1
+    out["consecutive_excludes"] = run
+
+    # 3) random-sample hypothesis test (Callaghan & Müller-Hansen, Syst Rev 2020)
+    sample = json.loads(p.get("stop_sample") or "null")
+    if sample:
+        ids = sample["ids"]
+        N, r_before = sample["N"], sample["r_before"]
+        drawn = [state[i] for i in ids if i in state and _seen(state[i])]
+        n, k = len(drawn), sum(_relevant(r) for r in drawn)
+        k_tar = math.floor((r_before + k) / target - r_before) + 1
+        pval = float(stats.hypergeom(N, k_tar, n).cdf(k)) if k_tar <= N and n else (0.0 if n else 1.0)
+        more = None
+        if pval >= alpha and k_tar <= N:
+            for extra in range(n + 1, N + 1):  # smallest sample that would reject if no further relevant records appear
+                if stats.hypergeom(N, k_tar, extra).cdf(k) < alpha:
+                    more = extra - n
+                    break
+        out["sample"] = {"started_at": sample["started_at"], "pool": N, "drawn_screened": n, "relevant_in_sample": k,
+                         "relevant_before": r_before, "p_value": round(pval, 4), "reject": pval < alpha,
+                         "more_needed_if_no_new_relevant": more}
+
+    # recommendation
+    if out.get("sample", {}).get("reject"):
+        out["advice"] = (f"Safe to stop: the random sample rejects the hypothesis that recall is below {target:.0%} "
+                         f"(p = {out['sample']['p_value']}). Report the stopping method and p-value in your methods.")
+        out["level"] = "stop"
+    elif out.get("sample"):
+        s = out["sample"]
+        out["advice"] = ("Keep screening the random sample (order: 'Stopping check sample')." +
+                         (f" About {s['more_needed_if_no_new_relevant']} more sampled records without a new relevant one would allow stopping." if s["more_needed_if_no_new_relevant"] else ""))
+        out["level"] = "continue"
+    elif out.get("model") and out["model"]["estimated_recall"] and out["model"]["estimated_recall"] >= target and run >= 50:
+        out["advice"] = ("Heuristics suggest few relevant records remain. To stop with a defensible recall estimate, "
+                         "start a stopping-check random sample.")
+        out["level"] = "consider"
+    else:
+        out["advice"] = "Keep screening in relevance order. Stopping is not yet supported by the evidence."
+        out["level"] = "continue"
+    out["systematic_note"] = ("For systematic reviews, screening every record remains the standard; if you stop early, "
+                              "report the method, target recall and test result (PRISMA 2020 item 8).")
+    return out
+
+
+@router.post("/api/projects/{pid}/stopping/sample")
+def start_sample(pid: int, user=Depends(cu)):
+    p = M.membership(pid, user)
+    M.require_owner(p)
+    state = M.project_state(p)
+    pool = [r["id"] for r in state.values() if not _seen(r)]
+    if len(pool) < 10:
+        raise HTTPException(400, "Fewer than 10 unscreened records — just screen them all")
+    random.SystemRandom().shuffle(pool)
+    found = sum(_relevant(r) for r in state.values() if _seen(r))
+    sample = {"started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "ids": pool, "N": len(pool), "r_before": found}
+    db.execute("UPDATE projects SET stop_sample=? WHERE id=?", (json.dumps(sample), pid))
+    return {"ok": True, "pool": len(pool)}
+
+
+@router.delete("/api/projects/{pid}/stopping/sample")
+def stop_sample(pid: int, user=Depends(cu)):
+    M.require_owner(M.membership(pid, user))
+    db.execute("UPDATE projects SET stop_sample=NULL WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+# ======================================================================= per-user settings
+class MeIn(BaseModel):
+    display_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    password: Optional[str] = None
+    openalex_key: Optional[str] = None
+
+
+@router.get("/api/me/settings")
+def my_settings(user=Depends(cu)):
+    return {"display_name": user["display_name"], "username": user["username"], "contact_email": _email(user),
+            "openalex_key_set": bool(_oa_key(user))}
+
+
+@router.put("/api/me/settings")
+def save_my_settings(body: MeIn, user=Depends(cu)):
+    if body.display_name is not None and body.display_name.strip():
+        db.execute("UPDATE users SET display_name=? WHERE id=?", (body.display_name.strip(), user["id"]))
+    if body.contact_email is not None:
+        e = body.contact_email.strip()
+        if e and "@" not in e:
+            raise HTTPException(400, "That does not look like an email address")
+        db.set_setting(f"user:{user['id']}:email", e)
+    if body.openalex_key is not None:
+        db.set_setting(f"user:{user['id']}:openalex_key", body.openalex_key.strip())
+    if body.password:
+        if len(body.password) < 6:
+            raise HTTPException(400, "Password must be at least 6 characters")
+        db.execute("UPDATE users SET pw_hash=? WHERE id=?", (M._hash_pw(body.password), user["id"]))
+    return {"ok": True}
+
+
+# ======================================================================= desktop mode
+def _is_desktop():
+    return os.environ.get("DQUEST_DESKTOP") == "1"
+
+
+def _is_local(request: Request):
+    return request.client is not None and request.client.host in ("127.0.0.1", "::1", "localhost")
+
+
+def lan_addresses():
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # no packets are sent; picks the outward-facing interface
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if not ip.startswith("127."))
+
+
+@router.post("/api/local-session")
+def local_session(request: Request):
+    """Desktop app: sign the person at this computer in automatically (never offered to other machines)."""
+    if not (_is_desktop() and _is_local(request)):
+        raise HTTPException(404, "Not available")
+    u = db.row("SELECT * FROM users WHERE username='owner'")
+    if not u:
+        db.execute("INSERT INTO users(username, display_name, pw_hash) VALUES (?,?,?)",
+                   ("owner", "Me (this computer)", M._hash_pw(secrets.token_urlsafe(24))))
+        u = db.row("SELECT * FROM users WHERE username='owner'")
+    tok = secrets.token_urlsafe(32)
+    db.execute("INSERT INTO sessions(token, user_id) VALUES (?,?)", (tok, u["id"]))
+    return {"token": tok, "user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"]}}
+
+
+@router.get("/api/desktop")
+def desktop_info(request: Request):
+    if not _is_desktop():
+        return {"desktop": False}
+    info = {"desktop": True, "local": _is_local(request), "share": db.get_setting("share_lan", "0") == "1",
+            "port": int(os.environ.get("DQUEST_PORT", "8765")), "data_dir": str(db.db_path().parent)}
+    if info["local"]:
+        info["addresses"] = lan_addresses()
+    return info
+
+
+class DesktopIn(BaseModel):
+    share: bool
+
+
+@router.put("/api/desktop")
+def desktop_save(body: DesktopIn, request: Request):
+    if not (_is_desktop() and _is_local(request)):
+        raise HTTPException(403, "Only the person at this computer can change sharing")
+    db.set_setting("share_lan", "1" if body.share else "0")
+    return {"ok": True, "restart_required": True}

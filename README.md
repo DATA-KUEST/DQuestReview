@@ -1,59 +1,124 @@
-# LitReview
+# DQuestReview
 
-A self-hosted, multi-user literature manager for systematic reviews: import → de-duplicate → dual-blind
-title/abstract screening with AI relevance ranking → full-text screening with PDFs → conflict resolution →
-risk of bias → data extraction → PRISMA 2020 diagram → CSV/Excel export.
+Evidence-synthesis software for systematic reviews, scoping reviews, meta-analyses and related reviews.
+It runs as a Windows desktop app and can later move to a shared server without changes.
 
-## Run it
+Each review type gets its own question framework, reporting guideline, flow-diagram wording and set of modules:
 
-```bash
-pip install -r requirements.txt
-```
-
-```bash
-python -m uvicorn litman.main:app --host 0.0.0.0 --port 8000
-```
-
-Open http://localhost:8000, create an account, create a review. Teammates register on the same server and
-the owner adds them under **Settings → Team**. Data lives in `data/litman.db` (SQLite) and `data/pdfs/`;
-set `LITMAN_DB` to put the database elsewhere.
-
-To try it quickly, import `samples/demo_database_A.ris` and `samples/demo_database_B.bib`
-(22 fictitious records, 13 cross-database duplicates).
-
-### Optional: Claude assistance
-
-Start the server with an Anthropic API key (`export ANTHROPIC_API_KEY=...`) to enable:
-
-* **Claude relevance scoring** — scores records 0–100 against your question and inclusion/exclusion criteria,
-  with a one-line reason and an include/maybe/exclude suggestion.
-* **AI-assisted data extraction** — fills empty extraction fields from the uploaded PDF text (or the abstract),
-  each with a supporting quote.
-
-Model defaults to `claude-opus-5-5` (override with `LITMAN_MODEL`). AI output is advisory only: it never casts
-a vote, and suggested extraction values must be saved by a reviewer.
+| Review type | Question | Reporting | Appraisal | GRADE | Meta-analysis | Evidence map |
+|---|---|---|---|---|---|---|
+| Systematic review | PICO | PRISMA 2020 | required (RoB 2, ROBINS-I, …) | required | optional | optional |
+| Systematic review with meta-analysis | PICO | PRISMA 2020 | required | required | required | optional |
+| Prevalence review | CoCoPop | PRISMA 2020 | required | required | required (pooled prevalence) | optional |
+| Scoping review | PCC | PRISMA-ScR | optional ("critical appraisal") | off | off | required |
+| Rapid review | PICO | PRISMA 2020 (+ stated shortcuts) | required | optional | optional | optional |
+| Umbrella review | PICO | PRISMA 2020 | required (e.g. AMSTAR 2 as a custom tool) | optional | optional | optional |
 
 ## Features
 
-| Area | What it does |
-|---|---|
-| Import | RIS (EndNote, Zotero, Mendeley, Scopus, Embase, WoS), BibTeX, PubMed/MEDLINE `.nbib`, CSV. Each file is tagged with its source and type (database / register / other) for PRISMA. |
-| De-duplication | Exact DOI and PMID, then fuzzy normalised-title matching blocked by year (±1) with a first-author check (RapidFuzz; ~2 s for 20k records). Near-certain pairs auto-merge; the rest are shown side by side with differing fields highlighted. Merging keeps the richer record, fills its gaps and carries over votes. |
-| Screening | One record at a time, keyboard driven (`I` include, `M` maybe, `E` exclude, `S` skip, `U` undo, `1–9` exclusion reason). Inclusion/exclusion term highlighting with `*` wildcards. Ordering by ML relevance, Claude relevance, random (stable per reviewer), title or year. |
-| Blind team voting | 1–3 reviewers per record. In blind mode reviewers only see their own votes; owners adjudicate. Agreement (% and Cohen's κ) per reviewer pair on the overview. |
-| AI ranking | TF-IDF + logistic regression active learning, retrained automatically every 10 decisions and after each import (cached features: ~0.1 s re-rank at 20k records). Before any decisions it ranks by similarity to the inclusion criteria. |
-| Conflicts | T/A: include and maybe both mean "go to full text"; a split with exclude is a conflict. Full text: any disagreement or maybe is a conflict. Owner decides; full-text exclusions require a reason. |
-| Full text | Upload/view PDFs inline next to the record; text is extracted for AI extraction. "Full text not retrievable" is counted as *reports not retrieved*. |
-| Risk of bias | RoB 2, ROBINS-I, Newcastle–Ottawa (cohort), QUADAS-2, CASP qualitative, plus custom tools. Per-reviewer assessments with support quotes, owner consensus, traffic-light summary. |
-| Data extraction | Custom form (text, long text, number, select, yes/no) or a one-click standard template (design, N, PICO, outcomes, results, funding…). Per-reviewer entries side by side, owner consensus. |
-| PRISMA 2020 | Flow diagram computed live from imports, de-duplication and decisions, with manual fields for automation-tool removals etc. Download SVG/PNG. |
-| Export | Excel workbook (PRISMA, screening log, extraction, RoB), individual CSV/Excel tables, RIS of included studies. |
+**Searching and importing**
+- Search PubMed (E-utilities) or OpenAlex inside the app and import the results. The query and date are stored for search-strategy reporting.
+- Import RIS, BibTeX, PubMed/MEDLINE (.nbib) and CSV files.
+- Remove duplicates automatically by DOI/PMID and fuzzy title matching, with a side-by-side review of uncertain pairs.
 
-## Development
+**Screening**
+- Fast title/abstract screening with keyboard shortcuts, highlighted terms and exclusion reasons.
+- Blind dual (or triple) screening, with conflict resolution by the review owner.
+- AI relevance ranking from a local model that retrains on your decisions. Claude relevance scores with reasons are optional and need an API key. AI output is advisory and never counts as a vote.
+- **Stopping rules:**
+  - a model-based estimate of relevant records still to find, and a count of excludes in a row;
+  - the Callaghan & Müller-Hansen random-sample hypergeometric stopping test, at a target recall you choose.
 
-```bash
-python -m pytest -q
+**Full text**
+- Upload PDFs, read them in the app, and screen full texts with reasons that feed the flow diagram.
+- **Find open-access PDFs:** legal open-access copies are found through OpenAlex, and through Unpaywall if you save a contact email, then attached automatically.
+
+**Appraisal, extraction and synthesis**
+- Risk-of-bias templates: RoB 2, ROBINS-I, Newcastle–Ottawa, QUADAS-2 and CASP qualitative, or build your own. Each reviewer assesses independently, then a consensus is recorded.
+- Custom extraction or charting forms, with starter templates per review type. Reviewers extract in duplicate before consensus, and Claude can suggest values.
+- **Meta-analysis:**
+  - Effect measures: OR, RR, RD, MD, SMD (Hedges' g), pooled proportions (logit, Freeman–Tukey, raw) and generic inverse variance.
+  - Models: REML (default), DerSimonian–Laird or fixed effect, with optional Hartung–Knapp.
+  - Statistics: I², τ², Q and a prediction interval.
+  - Plots and checks: forest plot, funnel plot and Egger's test.
+  - Sensitivity and subgroups: leave-one-out and subgroup analyses.
+  - Validated against R metafor (BCG data).
+  - Every analysis exports an **R (meta + metafor)** script and a **Stata** do-file.
+- **GRADE** summary-of-findings tables, with ratings down and up and footnotes.
+- **Evidence mapping:** distributions (geography, study type, …), publications per year and an evidence-and-gap map (cross-tab heatmap with empty cells flagged as gaps).
+
+**Reporting and export**
+- Live PRISMA 2020 or PRISMA-ScR flow diagram, downloadable as SVG or PNG.
+- Interactive reporting checklist (PRISMA 2020, 42 items; PRISMA-ScR, 22 items) that records where each item is reported.
+- Exports: one Excel workbook with everything, plus CSV/Excel per module and RIS of included studies.
+
+## Windows desktop app
+
+Download `DQuestReview-Setup-x.y.z.exe` from the repository's **Releases**, or from the latest **Actions → Windows build** run.
+Install it, then start **DQuestReview** from the Start menu. The app opens in your browser and a small control window keeps it running.
+
+- No sign-in on your own computer.
+- Data is stored in `%APPDATA%\DQuestReview` (`dquest.db` plus a `pdfs` folder). Back up that folder.
+- **Working with a team on the same network:** go to Settings → *Share on your network*, then restart. Teammates open the address shown, create an account, and you add them to the review. Set a password for the `owner` account if you also want to sign in from another computer.
+- **Claude features:** set the environment variable `ANTHROPIC_API_KEY` before starting.
+
+### Building the installer
+
+Pushing a tag such as `v1.0.0` runs `.github/workflows/windows-build.yml`, which:
+1. runs the tests;
+2. builds the exe with PyInstaller (`packaging/DQuestReview.spec`) and smoke-tests it;
+3. builds the Inno Setup installer (`packaging/DQuestReview.iss`) and a portable zip;
+4. attaches them to a GitHub release.
+
+To build locally on Windows:
+
+```bat
+pip install -r requirements.txt pyinstaller
+pyinstaller packaging\DQuestReview.spec --noconfirm
+iscc packaging\DQuestReview.iss
 ```
 
-Layout: `litman/main.py` (FastAPI routes), `parsers.py`, `dedup.py`, `ai.py`, `rob.py`, `db.py` (SQLite schema);
-`litman/static/` is a no-build vanilla-JS front end.
+## Running from source (any OS)
+
+```bash
+pip install -r requirements.txt
+python run_dquest.py              # desktop mode: opens the browser, no login on this computer
+```
+
+## Moving to a shared server later
+
+The same code runs as a multi-user web server with accounts and tokens:
+
+```bash
+DQUEST_DATA=/srv/dquest uvicorn dquest.main:app --host 0.0.0.0 --port 8000
+```
+
+Copy `dquest.db` and `pdfs/` from `%APPDATA%\DQuestReview` into `DQUEST_DATA`. Put it behind HTTPS (for example Caddy or nginx).
+The desktop "owner" account carries over; give it a password first in Settings → Your account.
+
+## Configuration
+
+| Variable | Purpose |
+|---|---|
+| `DQUEST_DATA` | Data folder (database and PDFs) |
+| `DQUEST_PORT` | Desktop port (default 8765; a free port is chosen if busy) |
+| `ANTHROPIC_API_KEY` | Enables Claude screening suggestions and extraction |
+| `DQUEST_MODEL` | Claude model (default `claude-opus-5-5`) |
+
+Your contact email (Settings → Your account) is optional. It is sent only to PubMed, OpenAlex and Unpaywall, as their polite-use contact.
+
+## Tests
+
+```bash
+python -m pytest -q                 # DQUEST_LIVE=1 also runs live PubMed/OpenAlex checks
+```
+
+## Methods references
+
+- Page MJ et al. PRISMA 2020 statement. *BMJ* 2021;372:n71.
+- Tricco AC et al. PRISMA-ScR. *Ann Intern Med* 2018;169:467–73.
+- Sterne JAC et al. RoB 2. *BMJ* 2019;366:l4898.
+- Sterne JAC et al. ROBINS-I. *BMJ* 2016;355:i4919.
+- Guyatt GH et al. GRADE guidelines. *J Clin Epidemiol* 2011.
+- Viechtbauer W. metafor. *J Stat Softw* 2010;36(3).
+- Callaghan MW, Müller-Hansen F. Statistical stopping criteria for automated screening in systematic reviews. *Syst Rev* 2020;9:273.

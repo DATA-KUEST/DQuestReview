@@ -18,7 +18,7 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 
-MODEL = os.environ.get("LITMAN_MODEL", "claude-opus-5-5")
+MODEL = os.environ.get("DQUEST_MODEL", "claude-opus-5-5")
 
 
 def _doc(r):
@@ -70,6 +70,25 @@ def ml_rank(refs: list, labels: dict, criteria: str = "", cache_key=None) -> dic
     return {"scores": {rid: float(s) for rid, s in zip(ids, p)}, "mode": mode}
 
 
+def ml_estimate(refs: list, labels: dict, criteria: str = "", cache_key=None):
+    """Expected number of relevant records among the unlabelled ones (sum of calibrated probabilities).
+
+    Uses an unweighted logistic regression so probabilities stay on the observed prevalence scale.
+    Heuristic: prioritised screening labels a non-random sample, so treat it as a rough guide only.
+    """
+    ids = [r["id"] for r in refs]
+    y_idx = [i for i, rid in enumerate(ids) if rid in labels]
+    y = [labels[ids[i]] for i in y_idx]
+    un_idx = [i for i, rid in enumerate(ids) if rid not in labels]
+    if len(set(y)) < 2 or not un_idx:
+        return None
+    X = _vectorize(refs, criteria, cache_key)[:-1]
+    clf = LogisticRegression(max_iter=1000, C=2.0, solver="liblinear")
+    clf.fit(X[y_idx], y)
+    p = clf.predict_proba(X[un_idx])[:, 1]
+    return {"expected": float(p.sum()), "sd": float(np.sqrt((p * (1 - p)).sum())), "n_unlabelled": len(un_idx)}
+
+
 # ------------------------------------------------------------------ Claude
 def llm_available() -> bool:
     try:
@@ -77,7 +96,7 @@ def llm_available() -> bool:
     except ImportError:
         return False
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-                or os.environ.get("LITMAN_LLM_ENABLED"))
+                or os.environ.get("DQUEST_LLM_ENABLED"))
 
 
 _client = None

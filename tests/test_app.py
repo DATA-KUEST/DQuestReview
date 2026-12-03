@@ -65,8 +65,8 @@ JT  - Pain Reviews
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("LITMAN_DB", str(tmp_path / "t.db"))
-    from litman.main import app
+    monkeypatch.setenv("DQUEST_DB", str(tmp_path / "t.db"))
+    from dquest.main import app
     return TestClient(app)
 
 
@@ -85,7 +85,7 @@ def upload(client, h, pid, name, text, source):
 
 
 def test_parsers():
-    from litman import parsers
+    from dquest import parsers
     ris = parsers.parse_ris(RIS)
     assert len(ris) == 2 and ris[0]["doi"] == "10.1000/abc123" and ris[0]["authors"] == "Smith, John; Doe, Jane"
     assert ris[0]["keywords"] == "exercise; back pain"
@@ -214,7 +214,7 @@ def test_full_workflow(client):
     assert x.status_code == 200 and x.content[:2] == b"PK"
     from openpyxl import load_workbook
     wb = load_workbook(io.BytesIO(x.content))
-    assert wb.sheetnames == ["PRISMA", "Screening", "Data extraction", "Risk of bias"]
+    assert wb.sheetnames == ["PRISMA 2020", "Screening", "Data extraction", "Risk of bias", "Meta-analysis", "GRADE SoF", "Reporting checklist"]
     assert "TY  - JOUR" in client.get(f"/api/projects/{pid}/export/included.ris", headers=owner).text
 
 
@@ -242,7 +242,7 @@ def test_llm_paths_with_stub(client, monkeypatch):
     """Exercise Claude scoring + extraction plumbing with a stubbed SDK client (no network)."""
     import json as _json
     from types import SimpleNamespace as NS
-    from litman import ai
+    from dquest import ai
 
     calls = []
 
@@ -257,7 +257,7 @@ def test_llm_paths_with_stub(client, monkeypatch):
             return NS(stop_reason="end_turn", content=[NS(type="text", text=_json.dumps(out))])
 
     monkeypatch.setattr(ai, "_client", NS(beta=NS(messages=Msgs())))
-    monkeypatch.setenv("LITMAN_LLM_ENABLED", "1")
+    monkeypatch.setenv("DQUEST_LLM_ENABLED", "1")
     h = auth(client, "carol")
     pid = client.post("/api/projects", headers=h, json={"name": "L", "criteria_include": "RCTs", "reviewers_required": 1}).json()["id"]
     upload(client, h, pid, "a.ris", RIS, "DB")

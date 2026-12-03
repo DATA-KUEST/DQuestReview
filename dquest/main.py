@@ -1,4 +1,4 @@
-"""LitReview — literature screening, appraisal and extraction server."""
+"""DQuestReview — literature screening, appraisal and extraction server."""
 import csv
 import hashlib
 import io
@@ -14,10 +14,10 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, db, dedup, parsers, rob
+from . import ai, db, dedup, methods, parsers, rob
 
 STATIC = Path(__file__).resolve().parent / "static"
-app = FastAPI(title="LitReview")
+app = FastAPI(title="DQuestReview")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 LIGHT_COLS = ("id, project_id, import_id, title, abstract, authors, year, journal, volume, issue, pages, doi, pmid, "
@@ -195,6 +195,9 @@ class ProjectIn(BaseModel):
     reviewers_required: Optional[int] = None
     blind: Optional[bool] = None
     prisma_extra: Optional[dict] = None
+    review_type: Optional[str] = None
+    framework: Optional[dict] = None
+    registration: Optional[str] = None
 
 
 def _project_out(p):
@@ -202,6 +205,13 @@ def _project_out(p):
     p["exclusion_reasons"] = json.loads(p["exclusion_reasons"] or "[]")
     p["prisma_extra"] = json.loads(p["prisma_extra"] or "{}")
     p["blind"] = bool(p["blind"])
+    p["framework"] = json.loads(p.get("framework") or "{}")
+    p["review_type"] = p.get("review_type") or "systematic_review"
+    rt = methods.review_type(p["review_type"])
+    p["method"] = {"name": rt["name"], "framework": rt["framework"], "reporting": rt["reporting"], "modules": rt["modules"],
+                   "rob_tools": rt["rob_tools"], "unit": rt["unit"], "guidance": rt["guidance"],
+                   "framework_fields": methods.FRAMEWORKS[rt["framework"]]["fields"]}
+    p.pop("stop_sample", None)
     return p
 
 
@@ -216,6 +226,10 @@ def list_projects(user=Depends(current_user)):
 def create_project(body: ProjectIn, user=Depends(current_user)):
     if not (body.name or "").strip():
         raise HTTPException(400, "Name required")
+    if body.review_type and body.review_type not in methods.REVIEW_TYPES:
+        raise HTTPException(400, "Unknown review type")
+    if body.reviewers_required is None:
+        body.reviewers_required = methods.review_type(body.review_type)["reviewers"]
     cur = db.execute("INSERT INTO projects(name, description, created_by) VALUES (?,?,?)",
                      (body.name.strip(), body.description or "", user["id"]))
     pid = cur.lastrowid
@@ -242,6 +256,10 @@ def update_project(pid: int, body: ProjectIn, user=Depends(current_user)):
         data["exclusion_reasons"] = json.dumps([str(x).strip() for x in data["exclusion_reasons"] if str(x).strip()])
     if "prisma_extra" in data:
         data["prisma_extra"] = json.dumps(data["prisma_extra"])
+    if "framework" in data:
+        data["framework"] = json.dumps({str(k): str(v) for k, v in data["framework"].items()})
+    if "review_type" in data and data["review_type"] not in methods.REVIEW_TYPES:
+        raise HTTPException(400, "Unknown review type")
     if "blind" in data:
         data["blind"] = int(data["blind"])
     if "reviewers_required" in data:
@@ -536,6 +554,10 @@ def screen_next(pid: int, stage: str = "ta", order: str = "ml", exclude: str = "
         "random": lambda r: (_stable_rand(r["id"], user["id"]), r["id"]),
     }
     todo.sort(key=keys.get(order, keys["ml"]))
+    if order == "stopcheck":  # serve the random stopping-check sample in its drawn order
+        sample = json.loads(p.get("stop_sample") or "null")
+        pos = {rid: i for i, rid in enumerate(sample["ids"])} if sample else {}
+        todo = sorted((r for r in todo if r["id"] in pos), key=lambda r: pos[r["id"]])
     queue = [r for r in todo if r["id"] not in skip] or todo
     nxt = public_ref(queue[0], p, user) if queue else None
     if nxt and stage == "ft":
@@ -627,6 +649,10 @@ def ai_status(user=Depends(current_user)):
     return {"llm_available": ai.llm_available(), "model": ai.MODEL}
 
 
+def project_question_text(p: dict) -> str:
+    return methods.framework_text(p, json.loads(p.get("framework") or "{}"))
+
+
 @app.post("/api/projects/{pid}/rank/ml")
 def rank_ml(pid: int, user=Depends(current_user)):
     p = membership(pid, user)
@@ -641,7 +667,7 @@ def rank_ml(pid: int, user=Depends(current_user)):
             labels[r["id"]] = int(inc * 2 >= len(votes))
         if r["ft_status"] in ("include", "exclude"):
             labels[r["id"]] = int(r["ft_status"] == "include")
-    criteria = " ".join(filter(None, [p["question"], p["criteria_include"], p["highlight_include"]]))
+    criteria = " ".join(filter(None, [p["question"], project_question_text(p), p["criteria_include"], p["highlight_include"]]))
     res = ai.ml_rank(list(state.values()), labels, criteria, cache_key=(str(db.db_path()), pid))
     conn = db.get_conn()
     conn.executemany("UPDATE refs SET ml_score=? WHERE id=?", [(s, rid) for rid, s in res["scores"].items()])
@@ -669,7 +695,7 @@ def rank_llm(pid: int, body: LLMRankIn, user=Depends(current_user)):
     if body.order == "ml":
         cands.sort(key=lambda r: -(r["ml_score"] or 0))
     cands = cands[: max(1, min(500, body.limit))]
-    results = ai.llm_screen_many(p, cands)
+    results = ai.llm_screen_many(p | {"question": (p["question"] or "") + "\n" + project_question_text(p)}, cands)
     ok, errors = 0, []
     for rid, res, err in results:
         if res:
@@ -884,9 +910,15 @@ TEMPLATE_FIELDS = [
 @app.post("/api/projects/{pid}/fields/template")
 def add_template_fields(pid: int, user=Depends(current_user)):
     require_owner(membership(pid, user))
-    for name, ft, opts, hint in TEMPLATE_FIELDS:
-        add_field(pid, FieldIn(name=name, ftype=ft, options=opts, hint=hint), user)
-    return {"added": len(TEMPLATE_FIELDS)}
+    p = membership(pid, user)
+    tpl = methods.EXTRACTION_TEMPLATES.get(p.get("review_type"), methods.EXTRACTION_TEMPLATES["default"])
+    have = {f["name"] for f in db.rows("SELECT name FROM extraction_fields WHERE project_id=?", (pid,))}
+    added = 0
+    for name, ft, opts, hint in tpl:
+        if name not in have:
+            add_field(pid, FieldIn(name=name, ftype=ft, options=opts, hint=hint), user)
+            added += 1
+    return {"added": added}
 
 
 def study_label(r: dict) -> str:
@@ -978,6 +1010,8 @@ def prisma(pid: int, user=Depends(current_user)):
         "ft_pending": ft.get("unscreened", 0) + ft.get("in_progress", 0) + ft.get("conflict", 0),
         "included": ft.get("include", 0),
         "extra": extra,
+        "reporting": methods.review_type(p.get("review_type"))["reporting"],
+        "unit": methods.review_type(p.get("review_type"))["unit"],
     }
 
 
@@ -1097,12 +1131,31 @@ def export(pid: int, what: str, fmt: str = "csv", consensus_only: bool = False, 
     if what == "included.ris":
         return Response(parsers.to_ris(_included(p)), media_type="application/x-research-info-systems",
                         headers={"Content-Disposition": f'attachment; filename="{safe}_included.ris"'})
+    from . import api2
+
+    def reporting_rows():
+        r = api2.reporting(pid, user)
+        return [[r["checklist"] + " item", "Section", "Topic", "Status", "Reported on page / section"]] + \
+            [[i["item"], i["section"], i["topic"], {"done": "Yes", "partial": "Partly", "na": "Not applicable"}.get(i["status"], ""), i["location"]]
+             for i in r["items"]]
+
     builders = {"screening": lambda: _screening_rows(p, user),
                 "extraction": lambda: _extraction_rows(p, user, consensus_only),
-                "rob": lambda: _rob_rows(p, user), "prisma": lambda: _prisma_rows(p, user)}
+                "rob": lambda: _rob_rows(p, user), "prisma": lambda: _prisma_rows(p, user),
+                "grade": lambda: api2.grade_rows(pid, user), "meta": lambda: api2.ma_rows_export(pid, user),
+                "reporting": reporting_rows}
     if what == "workbook":
-        sheets = {"PRISMA": _prisma_rows(p, user), "Screening": _screening_rows(p, user),
-                  "Data extraction": _extraction_rows(p, user, consensus_only), "Risk of bias": _rob_rows(p, user)}
+        mods = methods.review_type(p.get("review_type"))["modules"]
+        chart = "Data charting" if p.get("review_type") == "scoping_review" else "Data extraction"
+        sheets = {methods.review_type(p.get("review_type"))["reporting"].replace("PRISMA-ScR", "PRISMA-ScR flow"): _prisma_rows(p, user),
+                  "Screening": _screening_rows(p, user), chart: _extraction_rows(p, user, consensus_only)}
+        if mods["rob"] != "off":
+            sheets["Risk of bias"] = _rob_rows(p, user)
+        if mods["meta"] != "off":
+            sheets["Meta-analysis"] = api2.ma_rows_export(pid, user)
+        if mods["grade"] != "off":
+            sheets["GRADE SoF"] = api2.grade_rows(pid, user)
+        sheets["Reporting checklist"] = reporting_rows()
         return _xlsx_response(sheets, f"{safe}_review")
     if what not in builders:
         raise HTTPException(404, "Unknown export")
@@ -1116,3 +1169,9 @@ def export(pid: int, what: str, fmt: str = "csv", consensus_only: bool = False, 
 @app.get("/", response_class=HTMLResponse)
 def index():
     return (STATIC / "index.html").read_text()
+
+
+# extra routers (methods, synthesis, search, desktop) are defined in separate modules
+from .api2 import router as _router2  # noqa: E402
+
+app.include_router(_router2)
