@@ -534,3 +534,24 @@ async function viewSettings() {
     location.hash = "#/";
   };
 }
+
+/* ------------------------------------------------------------ complete truncated abstracts */
+function isSnippet(t) {
+  t = (t || "").trim();
+  return !t || /^(\.\.\.|…)|(\.\.\.|…)$|\s(\.\.\.|…)\s/.test(t);
+}
+async function renderAbstractNote(el, reload, always) {
+  if (!el) return;
+  const s = await api("GET", P("/abstracts/status")).catch(() => null);
+  if (!s || (!s.incomplete && !always) || !s.total) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="ai-box" style="margin-top:10px"><b>Abstracts:</b> ${s.total - s.missing - s.snippet} of ${s.total} complete${s.snippet ? ` · <b>${s.snippet}</b> shortened snippets (typical of Google Scholar exports)` : ""}${s.missing ? ` · <b>${s.missing}</b> missing` : ""}
+    ${s.incomplete ? `<div class="row" style="margin-top:8px"><button id="absgo" class="primary">Complete abstracts from PubMed / OpenAlex</button><span id="absst" class="muted small">Matches by PMID, DOI or exact title. Takes about a minute per 1,000 records.</span></div>` : ""}</div>`;
+  $("#absgo") && ($("#absgo").onclick = async () => {
+    $("#absgo").disabled = true; $("#absst").textContent = "Looking up full records…";
+    try {
+      const r = await api("POST", P("/abstracts/complete"), {});
+      toast(`Completed ${r.updated} of ${r.checked} records${r.not_found ? ` · ${r.not_found} not found` : ""}`, 5000);
+      reload();
+    } catch { $("#absgo").disabled = false; $("#absst").textContent = ""; }
+  });
+}

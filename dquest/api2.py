@@ -595,3 +595,91 @@ def desktop_save(body: DesktopIn, request: Request):
         raise HTTPException(403, "Only the person at this computer can change sharing")
     db.set_setting("share_lan", "1" if body.share else "0")
     return {"ok": True, "restart_required": True}
+
+
+# ======================================================================= complete truncated abstracts / metadata
+class CompleteIn(BaseModel):
+    ref_ids: Optional[list] = None      # default: every record with a missing or snippet abstract
+    title_lookups: int = 300            # cap on records without DOI/PMID (matched by title, one request each)
+
+
+def _needs_completion(r):
+    return (sources.is_incomplete(r["abstract"]) or bool((r["journal"] or "").strip() and sources.is_incomplete(r["journal"]))
+            or "…" in (r["authors"] or "") or (r["authors"] or "").rstrip().endswith("..."))
+
+
+@router.get("/api/projects/{pid}/abstracts/status")
+def abstracts_status(pid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    refs = db.rows("SELECT abstract, journal, authors FROM refs WHERE project_id=? AND duplicate_of IS NULL", (pid,))
+    return {"total": len(refs), "missing": sum(1 for r in refs if not (r["abstract"] or "").strip()),
+            "snippet": sum(1 for r in refs if (r["abstract"] or "").strip() and sources.is_incomplete(r["abstract"])),
+            "incomplete": sum(1 for r in refs if _needs_completion(r))}
+
+
+@router.post("/api/projects/{pid}/abstracts/complete")
+def complete_abstracts(pid: int, body: CompleteIn, user=Depends(cu)):
+    """Replace missing/truncated abstracts (and truncated journal or author fields) with the full record from
+    PubMed (by PMID) or OpenAlex (by DOI, otherwise by a close title match)."""
+    M.membership(pid, user)
+    email, key = _email(user), _oa_key(user)
+    refs = db.rows("SELECT id, title, abstract, authors, journal, year, doi, pmid FROM refs WHERE project_id=? AND duplicate_of IS NULL", (pid,))
+    if body.ref_ids:
+        want = {int(i) for i in body.ref_ids}
+        refs = [r for r in refs if r["id"] in want]
+    else:
+        refs = [r for r in refs if _needs_completion(r)]
+    found = {}
+    try:
+        pm = sources.pubmed_by_pmids([r["pmid"] for r in refs if r["pmid"]], email)
+        for r in refs:
+            if r["pmid"] in pm and pm[r["pmid"]].get("abstract"):
+                found[r["id"]] = pm[r["pmid"]]
+        oa = sources.openalex_by_dois([r["doi"] for r in refs if r["doi"] and r["id"] not in found], email, key)
+        for r in refs:
+            if r["id"] not in found and r["doi"] and r["doi"].lower() in oa:
+                found[r["id"]] = oa[r["doi"].lower()]
+    except sources.SourceError as e:
+        raise HTTPException(502, str(e))
+    by_title = [r for r in refs if r["id"] not in found and not r["doi"] and not r["pmid"] and len(r["title"] or "") > 15]
+    by_title = by_title[:max(0, body.title_lookups)]
+
+    def lookup(r):
+        try:
+            return r["id"], sources.openalex_by_title(r["title"], r["year"], email, key)
+        except sources.SourceError:
+            return r["id"], None
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for rid, rec in ex.map(lookup, by_title):
+            if rec:
+                found[rid] = rec
+
+    updated = 0
+    conn = db.get_conn()
+    for r in refs:
+        new = found.get(r["id"])
+        if not new:
+            continue
+        ch = {}
+        na = (new.get("abstract") or "").strip()
+        if na and not sources.is_incomplete(na) and (sources.is_incomplete(r["abstract"]) or len(na) > len(r["abstract"] or "")):
+            ch["abstract"] = na
+        if new.get("journal") and sources.is_incomplete(r["journal"]):
+            ch["journal"] = new["journal"]
+        if new.get("authors") and ("…" in (r["authors"] or "") or (r["authors"] or "").rstrip().endswith("...") or not r["authors"]):
+            ch["authors"] = new["authors"]
+        for f in ("doi", "pmid", "year"):
+            if new.get(f) and not r[f]:
+                ch[f] = new[f]
+        if ch:
+            conn.execute(f"UPDATE refs SET {', '.join(k + '=?' for k in ch)} WHERE id=?", (*ch.values(), r["id"]))
+            updated += 1
+    conn.commit()
+    if updated:
+        ai._tfidf_cache.pop((str(db.db_path()), pid), None)  # text changed: rebuild the relevance features
+        try:
+            M.rank_ml(pid, user)
+        except Exception:
+            pass
+    return {"checked": len(refs), "updated": updated, "not_found": len(refs) - len(found),
+            "title_lookups_skipped": max(0, len([r for r in refs if r["id"] not in found and not r["doi"] and not r["pmid"]]) - len(by_title))}

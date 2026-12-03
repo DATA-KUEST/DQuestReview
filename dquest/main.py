@@ -137,6 +137,13 @@ def stage_status(votes: list, required: int, final: Optional[str], stage: str) -
     return cls.pop()
 
 
+def effective_reviewers(p: dict) -> int:
+    """Reviewers needed per record: the project setting, capped at the number of team members, so a solo
+    reviewer is never left waiting for a second vote that cannot come. Adding a teammate restores dual screening."""
+    team = db.row("SELECT COUNT(*) AS n FROM members WHERE project_id=?", (p["id"],))["n"]
+    return max(1, min(int(p["reviewers_required"] or 1), team or 1))
+
+
 def project_state(p: dict) -> dict:
     """Load all non-duplicate refs + votes, compute per-stage status. Returns dict rid->info."""
     refs = db.rows(f"SELECT {LIGHT_COLS} FROM refs WHERE project_id=? AND duplicate_of IS NULL", (p["id"],))
@@ -145,7 +152,7 @@ def project_state(p: dict) -> dict:
     by_ref = defaultdict(lambda: {"ta": [], "ft": []})
     for v in votes:
         by_ref[v["ref_id"]][v["stage"]].append(v)
-    req = max(1, int(p["reviewers_required"] or 1))
+    req = effective_reviewers(p)
     out = {}
     for r in refs:
         vv = by_ref[r["id"]]
@@ -212,6 +219,8 @@ def _project_out(p):
                    "rob_tools": rt["rob_tools"], "unit": rt["unit"], "guidance": rt["guidance"],
                    "framework_fields": methods.FRAMEWORKS[rt["framework"]]["fields"]}
     p.pop("stop_sample", None)
+    if "id" in p and "reviewers_required" in p:
+        p["reviewers_effective"] = effective_reviewers(p)
     return p
 
 
@@ -538,7 +547,7 @@ def screen_next(pid: int, stage: str = "ta", order: str = "ml", exclude: str = "
     if stage not in ("ta", "ft"):
         raise HTTPException(400, "stage must be ta or ft")
     state = project_state(p)
-    req = max(1, int(p["reviewers_required"]))
+    req = effective_reviewers(p)
     skip = {int(x) for x in exclude.split(",") if x.strip().isdigit()}
     eligible = [r for r in state.values() if (stage == "ta" or r["ta_status"] == "include")]
     mine = [r for r in eligible if any(v["user_id"] == user["id"] for v in r["_votes"][stage])]

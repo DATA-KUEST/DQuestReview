@@ -180,3 +180,61 @@ def download_pdf(url: str, max_mb: int = 60) -> bytes:
     if len(data) > max_mb * 1024 * 1024:
         raise SourceError("PDF too large")
     return data
+
+
+# ------------------------------------------------------------------ completing truncated records
+SNIPPET = re.compile(r"^\s*(\.\.\.|…)|(\.\.\.|…)\s*$|\s(\.\.\.|…)\s")
+
+
+def is_incomplete(text: str, min_len: int = 0) -> bool:
+    """True for empty text or a search-engine snippet (leading/trailing/internal ellipses, e.g. Google Scholar exports)."""
+    t = (text or "").strip()
+    return not t or bool(SNIPPET.search(t)) or len(t) < min_len
+
+
+def openalex_by_dois(dois: list, email: str = "", api_key: str = "") -> dict:
+    """Look up works by DOI, 50 per request. Returns {doi(lowercase): record}."""
+    out = {}
+    dois = [d for d in dict.fromkeys(d.lower() for d in dois if d)]
+    for i in range(0, len(dois), 50):
+        chunk = dois[i:i + 50]
+        f = "doi:" + "|".join("https://doi.org/" + d for d in chunk)
+        d = json.loads(_get(f"{OPENALEX}/works", {"filter": f, "per-page": 50, "select": SELECT,
+                                                  "mailto": email, "api_key": api_key}))
+        for w in d.get("results", []):
+            rec = openalex_record(w)
+            if rec["doi"]:
+                out[rec["doi"].lower()] = rec
+    return out
+
+
+def openalex_by_title(title: str, year: str = "", email: str = "", api_key: str = ""):
+    """Best OpenAlex match for a title (and year, if known); None unless the titles clearly agree."""
+    from rapidfuzz import fuzz
+    q = re.sub(r"[^\w\s-]", " ", title)[:250].strip()
+    if len(q) < 15:
+        return None
+    flt = f"title.search:{q}" + (f",publication_year:{int(year) - 1}-{int(year) + 1}" if str(year).isdigit() else "")
+    d = json.loads(_get(f"{OPENALEX}/works", {"filter": flt, "per-page": 5, "select": SELECT, "mailto": email, "api_key": api_key}))
+    norm = lambda s: re.sub(r"\W+", " ", (s or "").lower()).strip()  # noqa: E731
+    best = max((openalex_record(w) for w in d.get("results", [])), key=lambda r: fuzz.ratio(norm(r["title"]), norm(title)), default=None)
+    if best and fuzz.ratio(norm(best["title"]), norm(title)) >= 93:
+        return best
+    return None
+
+
+def pubmed_by_pmids(pmids: list, email: str = "") -> dict:
+    out = {}
+    pmids = [p for p in dict.fromkeys(pmids) if p and str(p).isdigit()]
+    for i in range(0, len(pmids), 200):
+        text = _post_efetch(pmids[i:i + 200], email)
+        for r in parsers.parse_medline(text):
+            if r.get("pmid"):
+                out[r["pmid"]] = r
+        time.sleep(0.35)
+    return out
+
+
+def _post_efetch(ids, email):
+    return _get(f"{EUTILS}/efetch.fcgi", {"db": "pubmed", "id": ",".join(ids), "rettype": "medline", "retmode": "text",
+                                          "tool": "DQuestReview", "email": email}, timeout=120)

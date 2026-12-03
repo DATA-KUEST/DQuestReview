@@ -265,8 +265,9 @@ async function viewImport() {
     <div class="panel"><h2>Imported searches</h2>${imps.length ? `<table><tr><th>Source</th><th>Type</th><th>File / query</th><th>Records</th><th></th></tr>
     ${imps.map((i) => `<tr><td>${esc(i.source_name)}</td><td>${esc(i.source_type)}</td><td class="small">${i.search_query ? `<code>${esc(i.search_query)}</code><br><span class="muted">${esc(i.search_date || "")}</span>` : esc(i.filename)}</td><td>${i.record_count}</td>
     <td>${isOwner() ? `<button class="danger small" data-del="${i.id}">Delete</button>` : ""}</td></tr>`).join("")}</table>
-    <p><a href="#/p/${S.project.id}/duplicates">Next: remove duplicates ›</a></p>` : `<p class="muted">Nothing imported yet.</p>`}</div></div>`;
+    <p><a href="#/p/${S.project.id}/duplicates">Next: remove duplicates ›</a></p>` : `<p class="muted">Nothing imported yet.</p>`}<div id="absnote"></div></div></div>`;
   bindSearchPanel(viewImport);
+  renderAbstractNote($("#absnote"), viewImport, true);
   $("#imf").onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -343,11 +344,12 @@ async function viewScreen(stage) {
     ${S.ai.llm_available && stage === "ta" ? `<button id="llm" title="Ask Claude to score the next 25 unscreened records against your criteria">✦ Claude score next 25</button>` : ""}
     <label class="small" style="margin:0;font-weight:400"><input type="checkbox" id="showai" ${S.showAI ? "checked" : ""}> show AI hints</label>
     </div><div class="bar" style="margin-top:10px"><span style="width:${pct}%;background:var(--accent)"></span></div>
-    ${stage === "ta" ? `<div id="stoppanel" style="margin-top:10px"></div>` : `<div class="row" style="margin-top:10px"><button id="oapdf" title="Look up legal open-access copies via OpenAlex${" "}(and Unpaywall if you saved a contact email) and attach them">Find open-access PDFs</button><span class="muted small">for records at full-text stage without a PDF</span></div><div id="oares"></div>`}</div>`;
+    ${S.project.reviewers_effective < S.project.reviewers_required ? `<p class="small" style="margin:10px 0 0">ℹ This review is set to ${S.project.reviewers_required} independent reviewers per record, but you are the only team member, so your decision moves each record on. Add a teammate in <a href="#/p/${pid}/settings">Settings</a> and records will also need their vote.</p>` : ""}
+    ${stage === "ta" ? `<div id="absnote"></div><div id="stoppanel" style="margin-top:10px"></div>` : `<div class="row" style="margin-top:10px"><button id="oapdf" title="Look up legal open-access copies via OpenAlex${" "}(and Unpaywall if you saved a contact email) and attach them">Find open-access PDFs</button><span class="muted small">for records at full-text stage without a PDF</span></div><div id="oares"></div>`}</div>`;
 
   if (!r) {
     app.innerHTML = toolbar + `<div class="panel screen-card"><h2>Nothing left for you here 🎉</h2>
-      <p class="muted">${stage === "ta" ? "Records pass to full-text screening once they are included or resolved." : "Included studies appear in Risk of bias and Data extraction."}
+      <p class="muted">${stage === "ta" ? "Records pass to full-text screening once they are included or resolved." : S.project.review_type === "scoping_review" ? "Included sources of evidence appear in Data charting and the Evidence map." : "Included studies appear in Risk of bias and Data extraction."}
       Other reviewers may still be working; check <a href="#/p/${pid}/conflicts">Conflicts</a>.</p>
       ${S.skip[stage].length ? `<button id="unskip">Show ${S.skip[stage].length} skipped record(s) again</button>` : ""}</div>` + historyPanel(hist, stage);
     bindToolbar(stage);
@@ -366,6 +368,8 @@ async function viewScreen(stage) {
     <div class="title">${highlight(r.title)}</div><div class="muted small">${meta}</div>
     ${aiBox}
     <div class="abstract" style="margin-top:12px">${highlight(r.abstract || "(no abstract available)")}</div>
+    ${isSnippet(r.abstract) ? `<div class="row small" style="margin-top:8px"><span class="muted">${r.abstract ? "This looks like a shortened search-engine snippet." : "No abstract in the imported file."}</span>
+      <button class="small" id="fullabs">Fetch full abstract</button></div>` : ""}
     ${r.keywords ? `<p class="small muted" style="margin-top:12px">Keywords: ${highlight(r.keywords)}</p>` : ""}
     <div class="decide">
       <div class="row"><select id="reason" style="max-width:320px"><option value="">${stage === "ft" ? "Exclusion reason (required to exclude)" : "Exclusion reason (optional)"}</option>
@@ -388,6 +392,12 @@ async function viewScreen(stage) {
 
   app.innerHTML = toolbar + (stage === "ft" ? `<div class="split"><div>${card}</div><div>${pdfPane}</div></div>` : card) + historyPanel(hist, stage);
   bindToolbar(stage);
+  $("#fullabs") && ($("#fullabs").onclick = async () => {
+    $("#fullabs").disabled = true; $("#fullabs").textContent = "Looking up…";
+    const x = await api("POST", P("/abstracts/complete"), { ref_ids: [r.id] }).catch(() => null);
+    if (x && x.updated) { S.skip[stage] = S.skip[stage].filter((i) => i !== r.id); toast("Full abstract added"); viewScreen(stage); }
+    else { $("#fullabs").textContent = "Not found in PubMed or OpenAlex"; }
+  });
   bindHistory(stage);
 
   const cast = async (decision) => {
@@ -449,7 +459,7 @@ function bindHistory(stage) {
   }));
 }
 function bindToolbar(stage) {
-  if (stage === "ta") renderStopping($("#stoppanel"));
+  if (stage === "ta") { renderStopping($("#stoppanel")); renderAbstractNote($("#absnote"), () => viewScreen(stage)); }
   $("#oapdf") && ($("#oapdf").onclick = () => findOAPdfs($("#oapdf")));
   $("#ord").onchange = () => { S.order = $("#ord").value; localStorage.setItem("dq_order", S.order); viewScreen(stage); };
   $("#showai").onchange = () => { S.showAI = $("#showai").checked; localStorage.setItem("dq_showai", S.showAI ? "1" : "0"); viewScreen(stage); };
