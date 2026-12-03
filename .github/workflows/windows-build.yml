@@ -6,6 +6,8 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"   # weekly: catches PubMed/OpenAlex/publisher API changes
 
 permissions:
   contents: write
@@ -21,6 +23,23 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+
+  live-sources:
+    # Calls the real PubMed, OpenAlex and publisher sites. Kept as its own job so an outage at an
+    # external service is reported clearly without blocking the Windows build.
+    runs-on: ubuntu-latest
+    env:
+      DQUEST_LIVE: "1"
+      DQUEST_LIVE_PDF: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Live PubMed / OpenAlex / open-access PDF tests
+        run: python -m pytest -q -rs -k "live" tests/test_methods.py
 
   windows:
     needs: test

@@ -110,7 +110,9 @@ Your contact email (Settings → Your account) is optional. It is sent only to P
 ## Tests
 
 ```bash
-python -m pytest -q                 # DQUEST_LIVE=1 also runs live PubMed/OpenAlex checks
+python -m pytest -q                 # offline tests
+DQUEST_LIVE=1 python -m pytest -q   # + live PubMed and OpenAlex searches and OA PDF lookup
+DQUEST_LIVE=1 DQUEST_LIVE_PDF=1 python -m pytest -q   # + downloading and attaching OA PDFs (needs open internet)
 ```
 
 ## Methods references

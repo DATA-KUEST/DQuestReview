@@ -141,3 +141,39 @@ def test_live_sources(client):
     assert sum(1 for r in refs if r["abstract"]) > 150 and sum(1 for r in refs if r["doi"]) > 200
     imports = client.get(f"/api/projects/{pid}/imports", headers=h).json()
     assert imports[0]["search_query"] == q and imports[0]["search_date"]
+
+
+OA_DOIS = ["10.1371/journal.pmed.1000097", "10.1136/bmj.n71"]  # PRISMA 2009 (PLOS) and PRISMA 2020 (BMJ), both open access
+
+
+@pytest.mark.skipif(not os.environ.get("DQUEST_LIVE"), reason="set DQUEST_LIVE=1 to call OpenAlex")
+def test_live_oa_lookup():
+    from dquest import sources
+    for doi in OA_DOIS:
+        info = sources.oa_pdf_candidates(doi)
+        assert info["pdf_urls"], doi
+        assert info["landing"].startswith("http")
+    nothing = sources.oa_pdf_candidates("10.9999/does-not-exist.12345")
+    assert nothing["pdf_urls"] == []
+
+
+@pytest.mark.skipif(not os.environ.get("DQUEST_LIVE_PDF"),
+                    reason="set DQUEST_LIVE_PDF=1 to download PDFs from publisher sites (needs open internet)")
+def test_live_find_and_attach_oa_pdfs(client):
+    """End to end: included records with open-access DOIs get a PDF attached, with text extracted."""
+    h = auth(client, "pdf")
+    pid = client.post("/api/projects", headers=h, json={"name": "PDF", "reviewers_required": 1}).json()["id"]
+    client.patch(f"/api/projects/{pid}", headers=h, json={"reviewers_required": 1})
+    ris = "".join(f"TY  - JOUR\nTI  - Open-access paper {i}\nPY  - 2020\nDO  - {d}\nER  - \n" for i, d in enumerate(OA_DOIS))
+    ris += "TY  - JOUR\nTI  - Paper without a DOI\nPY  - 2020\nER  - \n"
+    upload(client, h, pid, "oa.ris", ris, "Test")
+    for r in client.get(f"/api/projects/{pid}/refs?limit=10", headers=h).json()["items"]:
+        client.post(f"/api/projects/{pid}/refs/{r['id']}/vote", headers=h, json={"stage": "ta", "decision": "include"})
+    res = client.post(f"/api/projects/{pid}/pdfs/find", headers=h, json={"limit": 10}).json()
+    assert res["checked"] == 2 and len(res["no_doi"]) == 1
+    assert len(res["found"]) >= 1, res  # publishers occasionally block automated downloads; one must succeed
+    rid = res["found"][0]["id"]
+    pdf = client.get(f"/api/projects/{pid}/refs/{rid}/pdf", headers=h)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    ref = client.get(f"/api/projects/{pid}/refs/{rid}", headers=h).json()
+    assert ref["pdf_name"].endswith(".pdf")
