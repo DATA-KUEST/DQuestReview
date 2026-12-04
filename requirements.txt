@@ -1,5 +1,5 @@
 fastapi>=0.115
-starlette<1.10  # starlette 1.10 breaks fastapi 0.165 (telemetry get_logger TypeError)
+opentelemetry-api<1.46  # 1.46 breaks fastapi 0.165 telemetry (get_logger TypeError)
 uvicorn>=0.30
 python-multipart>=0.0.9
 pydantic>=2
