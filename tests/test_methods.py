@@ -228,3 +228,25 @@ def test_complete_snippet_abstracts(client, monkeypatch):
     fixed = refs["Which freedoms benefit the poor?"]
     assert fixed["abstract"] == full["abstract"] and fixed["journal"] == "Journal of International Development"
     assert client.get(f"/api/projects/{pid}/abstracts/status", headers=h).json()["incomplete"] == 0
+
+
+def test_default_exclusion_reasons_follow_framework(client):
+    h = auth(client, "reasons")
+    mk = lambda t: client.post("/api/projects", headers=h, json={"name": t, "review_type": t}).json()  # noqa: E731
+    scr, sr, prev, umb = mk("scoping_review"), mk("systematic_review"), mk("prevalence_review"), mk("umbrella_review")
+    assert "Wrong concept" in scr["exclusion_reasons"] and "Wrong context" in scr["exclusion_reasons"]
+    assert "Wrong comparator" not in scr["exclusion_reasons"] and "Wrong intervention" not in scr["exclusion_reasons"]
+    assert "Wrong comparator" in sr["exclusion_reasons"]
+    assert "Wrong condition" in prev["exclusion_reasons"] and "Not a systematic review" in umb["exclusion_reasons"]
+    # switching type swaps untouched defaults ...
+    client.patch(f"/api/projects/{sr['id']}", headers=h, json={"review_type": "scoping_review"})
+    assert "Wrong concept" in client.get(f"/api/projects/{sr['id']}", headers=h).json()["exclusion_reasons"]
+    # ... but never overwrites reasons the owner edited
+    custom = ["Not a machine learning approach (conventional statistics only)", "Wrong population"]
+    client.patch(f"/api/projects/{scr['id']}", headers=h, json={"exclusion_reasons": custom})
+    client.patch(f"/api/projects/{scr['id']}", headers=h, json={"review_type": "systematic_review"})
+    assert client.get(f"/api/projects/{scr['id']}", headers=h).json()["exclusion_reasons"] == custom
+    # an explicit list at creation wins
+    own = client.post("/api/projects", headers=h, json={"name": "x", "review_type": "scoping_review", "exclusion_reasons": ["A"]}).json()
+    assert own["exclusion_reasons"] == ["A"]
+    assert client.get("/api/methods").json()["review_types"]["scoping_review"]["exclusion_reasons"][1] == "Wrong concept"

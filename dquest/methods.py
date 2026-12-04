@@ -223,6 +223,27 @@ REVIEW_TYPES = {
 }
 
 
+# Default exclusion reasons follow the review's question framework. They are only a starting list:
+# owners edit them in Settings, and full-text reasons appear verbatim in the flow diagram.
+EXCLUSION_REASONS = {
+    "PICO": ["Wrong population", "Wrong intervention", "Wrong comparator", "Wrong outcome", "Wrong study design",
+             "Full text not retrievable", "Not in English", "Duplicate publication"],
+    "PCC": ["Wrong population", "Wrong concept", "Wrong context", "Wrong type of source",
+            "Full text not retrievable", "Not in English", "Duplicate publication"],
+    "CoCoPop": ["Wrong condition", "Wrong context or setting", "Wrong population",
+                "Prevalence or incidence not reported (or not extractable)", "Wrong study design (e.g. case series, non-random sample)",
+                "Full text not retrievable", "Not in English", "Duplicate publication"],
+}
+EXCLUSION_REASONS_BY_TYPE = {
+    "umbrella_review": ["Not a systematic review", "Wrong population", "Wrong intervention", "Wrong outcome",
+                        "Superseded by a more recent update", "Full text not retrievable", "Not in English", "Duplicate publication"],
+}
+
+
+def exclusion_reasons(key: str) -> list:
+    return list(EXCLUSION_REASONS_BY_TYPE.get(key) or EXCLUSION_REASONS[review_type(key)["framework"]])
+
+
 def review_type(key: str) -> dict:
     return REVIEW_TYPES.get(key or "systematic_review", REVIEW_TYPES["systematic_review"])
 

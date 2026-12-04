@@ -172,7 +172,8 @@ async function viewProjects() {
     const t = M.review_types[$("#rtype").value];
     const mods = Object.entries(t.modules).map(([k, v]) => `${{ rob: "Critical appraisal", grade: "GRADE", meta: "Meta-analysis", map: "Evidence map" }[k]}: <b>${v}</b>`).join(" · ");
     $("#rtinfo").innerHTML = `<b>${esc(t.framework)}</b> question framework · reports to <b>${esc(t.reporting)}</b> · ${t.reviewers} reviewer(s) per record by default<br>
-      <span class="small">${mods}</span><ul class="small" style="margin:6px 0 0;padding-left:18px">${t.guidance.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>`;
+      <span class="small">${mods}</span><ul class="small" style="margin:6px 0 0;padding-left:18px">${t.guidance.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
+      <p class="small muted" style="margin:6px 0 0">Starting exclusion reasons: ${t.exclusion_reasons.map(esc).join(" · ")} (editable later)</p>`;
   };
   $("#rtype").onchange = info; info();
   $$("tr[data-id]").forEach((tr) => (tr.onclick = () => (location.hash = `#/p/${tr.dataset.id}/overview`)));

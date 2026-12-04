@@ -239,6 +239,8 @@ def create_project(body: ProjectIn, user=Depends(current_user)):
         raise HTTPException(400, "Unknown review type")
     if body.reviewers_required is None:
         body.reviewers_required = methods.review_type(body.review_type)["reviewers"]
+    if body.exclusion_reasons is None:
+        body.exclusion_reasons = methods.exclusion_reasons(body.review_type)
     cur = db.execute("INSERT INTO projects(name, description, created_by) VALUES (?,?,?)",
                      (body.name.strip(), body.description or "", user["id"]))
     pid = cur.lastrowid
@@ -269,6 +271,12 @@ def update_project(pid: int, body: ProjectIn, user=Depends(current_user)):
         data["framework"] = json.dumps({str(k): str(v) for k, v in data["framework"].items()})
     if "review_type" in data and data["review_type"] not in methods.REVIEW_TYPES:
         raise HTTPException(400, "Unknown review type")
+    if "review_type" in data and "exclusion_reasons" not in data:
+        # switching review type: swap in the new framework's reasons only if the owner never edited the old defaults
+        current = json.loads(p["exclusion_reasons"] or "[]")
+        old_type = p.get("review_type") or "systematic_review"
+        if current in (methods.exclusion_reasons(old_type), methods.EXCLUSION_REASONS["PICO"]):
+            data["exclusion_reasons"] = json.dumps(methods.exclusion_reasons(data["review_type"]))
     if "blind" in data:
         data["blind"] = int(data["blind"])
     if "reviewers_required" in data:

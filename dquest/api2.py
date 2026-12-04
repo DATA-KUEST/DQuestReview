@@ -27,7 +27,8 @@ cu = M.current_user
 @router.get("/api/methods")
 def get_methods():
     return {"review_types": {k: {"name": v["name"], "framework": v["framework"], "reporting": v["reporting"],
-                                 "modules": v["modules"], "reviewers": v["reviewers"], "guidance": v["guidance"]}
+                                 "modules": v["modules"], "reviewers": v["reviewers"], "guidance": v["guidance"],
+                                 "exclusion_reasons": methods.exclusion_reasons(k)}
                              for k, v in methods.REVIEW_TYPES.items()},
             "frameworks": methods.FRAMEWORKS}
 
