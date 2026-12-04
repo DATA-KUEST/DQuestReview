@@ -568,7 +568,8 @@ function renderAIPanel(el, st, reload) {
   const verb = charting ? "chart" : "extract";
   if (!st.available) {
     el.innerHTML = `<div class="ai-box"><b>✦ Let Claude ${verb} your studies.</b> Claude reads each included paper (the PDF if uploaded, otherwise the abstract), fills in your form and quotes the sentence each value came from, so you check and save instead of typing.
-      <a href="#/p/${S.project.id}/settings">Add an Anthropic API key in Settings</a> to turn it on.</div>`;
+      <a href="#/p/${S.project.id}/settings">Add an Anthropic API key in Settings</a> to run it here, or use your Claude subscription below.</div>`;
+    renderPackPanel(el, st, reload, true);
     return;
   }
   const job = st.job, left = st.included - st.done, noPdf = st.included - st.with_pdf;
@@ -607,8 +608,43 @@ function renderAIPanel(el, st, reload) {
     if (!r.total) { toast("Nothing to do"); return; }
     toast(`Claude started on ${r.total} ${r.total === 1 ? "study" : "studies"}`); reload();
   };
+  renderPackPanel(el, st, reload, false);
   $("#airun") && ($("#airun").onclick = () => go(false));
   $("#airedo") && ($("#airedo").onclick = () => confirm(`Run Claude again on all ${st.included} studies? This replaces Claude's earlier suggestions (not anything you saved). Estimated cost: ${est(st.included)}.`) && go(true));
+}
+
+/* Charting pack: run the extraction in Claude Code or claude.ai (subscription) and import the filled CSV. */
+function renderPackPanel(el, st, reload, open) {
+  const charting = S.project.review_type === "scoping_review", task = charting ? "charting" : "extraction";
+  el.insertAdjacentHTML("beforeend", `<details class="panel" id="packbox" style="margin-top:10px" ${open || S.packOpen ? "open" : ""}>
+    <summary><b>Use your Claude subscription (Claude Code or claude.ai)</b> <span class="muted small">no API key needed</span></summary>
+    <ol class="small" style="margin:10px 0 0;padding-left:20px;line-height:1.7">
+      <li><b>Download the ${task} pack</b>: a zip with the PDFs of your included studies (${st.with_pdf} of ${st.included} have one${st.included - st.with_pdf ? `; the other ${st.included - st.with_pdf} go in as abstracts. <a href="#/p/${S.project.id}/fulltext">Find open-access PDFs</a> first for better results` : ""}),
+        a CSV template with your exact field names and study IDs, and a ready-made prompt.
+        <div class="row" style="margin:6px 0"><a class="btn" id="packdl" href="${dl("/extraction/pack")}">⬇ Download ${task} pack</a></div></li>
+      <li><b>Run it in Claude.</b> Claude Code: unzip, run <code>claude</code> in the folder and type <i>Follow the instructions in PROMPT.md for every study.</i>
+        claude.ai: upload the CSV, PROMPT.md and 5–10 PDFs per chat, and ask for those rows back as a CSV. The pack's README has the details.</li>
+      <li><b>Import Claude's results.</b> Upload the filled CSV. Values appear as <b>✦ to verify</b> with their quotes, exactly like the built-in feature, and count only after a reviewer checks and saves each study. You can import batches one after another.
+        <form id="packup" class="row" style="margin:6px 0"><input type="file" name="file" accept=".csv,text/csv" required><button class="primary">Import Claude's results</button></form>
+        <div id="packres"></div></li></ol></details>`);
+  $("#packbox").ontoggle = () => (S.packOpen = $("#packbox").open);
+  $("#packdl").onclick = () => toast(`Preparing the pack${st.with_pdf > 20 ? " (this can take a moment with many PDFs)" : ""}…`);
+  $("#packup").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $("button", e.target); btn.disabled = true; btn.textContent = "Importing…";
+    const x = await api("POST", P("/extraction/pack/import"), new FormData(e.target), true).catch(() => null);
+    btn.disabled = false; btn.textContent = "Import Claude's results";
+    if (!x) return;
+    const parts = [];
+    if (x.missing_fields.length) parts.push(`<p class="small">⚠ Columns not in the file (left empty): ${x.missing_fields.map(esc).join(", ")}</p>`);
+    if (x.unknown_columns.length) parts.push(`<p class="small">⚠ Columns that don't match a field and were ignored: ${x.unknown_columns.map(esc).join(", ")}. If you renamed a field, download a new pack.</p>`);
+    if (x.skipped.length) parts.push(`<details class="small"><summary>${x.skipped.length} row(s) skipped</summary><ul>${x.skipped.map((s) => `<li>Row ${s.row} (${esc(s.study)}): ${esc(s.reason)}</li>`).join("")}</ul></details>`);
+    S.packMsg = `<p class="small"><b>Imported ${x.imported} ${x.imported === 1 ? "study" : "studies"}</b> as ✦ to verify.</p>` + parts.join("");
+    toast(`Imported Claude's values for ${x.imported} studies`);
+    S.packOpen = true;
+    reload();
+  };
+  if (S.packMsg) { $("#packres").innerHTML = S.packMsg; S.packMsg = ""; }
 }
 
 async function renderKeyPanel(el) {

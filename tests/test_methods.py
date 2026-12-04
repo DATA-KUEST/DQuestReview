@@ -395,3 +395,59 @@ def test_term_facets_filter_and_suggestions(client):
     # removing a term
     out = client.post(f"/api/projects/{pid}/highlight", headers=h, json={"term": "Random Forest", "kind": "include", "remove": True}).json()
     assert out["highlight_include"] == "machine learn*"
+
+
+def test_charting_pack_export_and_import(client):
+    """Subscription workflow: pack zip (PDFs, template CSV, prompt), then the filled CSV comes back as
+    ✦ to-verify suggestions, never as a saved extraction."""
+    import csv
+    import io
+    import zipfile
+    from tests.test_app import _tiny_pdf
+    h = auth(client, "pack")
+    pid = client.post("/api/projects", headers=h, json={"name": "Pack test", "review_type": "scoping_review"}).json()["id"]
+    upload(client, h, pid, "a.ris", RIS, "DB")
+    refs = client.get(f"/api/projects/{pid}/refs", headers=h).json()["items"]
+    assert client.get(f"/api/projects/{pid}/extraction/pack", headers=h).status_code == 400  # no form yet
+    client.post(f"/api/projects/{pid}/fields", headers=h, json={"name": "ML algorithm", "ftype": "text", "hint": "e.g. random forest"})
+    client.post(f"/api/projects/{pid}/fields", headers=h, json={"name": "Country", "ftype": "select", "options": ["Kenya", "Ghana"]})
+    for r in refs:
+        for stage in ("ta", "ft"):
+            client.post(f"/api/projects/{pid}/refs/{r['id']}/vote", headers=h, json={"stage": stage, "decision": "include"})
+    client.post(f"/api/projects/{pid}/refs/{refs[0]['id']}/pdf", headers=h, files={"file": ("p.pdf", _tiny_pdf(), "application/pdf")})
+
+    res = client.get(f"/api/projects/{pid}/extraction/pack", headers=h)
+    assert res.status_code == 200 and res.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(res.content))
+    names = z.namelist()
+    assert {"charting_template.csv", "PROMPT.md", "README.md"} <= set(names)
+    assert sum(n.startswith("pdfs/") for n in names) == 1 and sum(n.startswith("abstracts/") for n in names) == 1
+    prompt = z.read("PROMPT.md").decode()
+    assert "**ML algorithm**" in prompt and "Kenya; Ghana" in prompt and "e.g. random forest" in prompt
+    rows = list(csv.reader(io.StringIO(z.read("charting_template.csv").decode("utf-8-sig"))))
+    assert rows[0] == ["study_id", "study", "title", "year", "doi", "file", "source",
+                       "ML algorithm", "ML algorithm | evidence", "Country", "Country | evidence"]
+    assert len(rows) == 3 and {r[0] for r in rows[1:]} == {f"DQ{r['id']}" for r in refs}
+    assert all(f in names for f in (r[5] for r in rows[1:]))
+
+    # Claude fills one row (semicolon-delimited, as Excel in some locales saves it), adds a stray column,
+    # and an unknown study id
+    rows[0].append("Notes")
+    rows[1][7:11] = ["Random forest", 'p.3: "we trained a random forest"', "Kenya", "p.2: in western Kenya"]
+    out = io.StringIO()
+    w = csv.writer(out, delimiter=";")
+    w.writerows(rows + [["DQ999999", "X", "", "", "", "", "", "Y", "", "", ""]])
+    r = client.post(f"/api/projects/{pid}/extraction/pack/import", headers=h,
+                    files={"file": ("charting_results.csv", out.getvalue().encode("utf-8-sig"), "text/csv")}).json()
+    assert r["imported"] == 1 and r["unknown_columns"] == ["Notes"] and r["missing_fields"] == []
+    assert {s["reason"] for s in r["skipped"]} == {"no values filled in", "not an included study in this review"}
+    st = client.get(f"/api/projects/{pid}/extraction/ai", headers=h).json()
+    assert st["done"] == 1
+    item = st["items"][0]
+    assert item["source"].startswith("imported CSV") and "Random forest" in [d["value"] for d in item["data"].values()]
+    assert any("western Kenya" in d["evidence"] for d in item["data"].values())
+    assert 'p.3: "we trained a random forest"' in [d["evidence"] for d in item["data"].values()]
+    ext = client.get(f"/api/projects/{pid}/extraction", headers=h).json()
+    assert ext["entries"] == []  # suggestions only, nothing saved until a reviewer checks it
+    bad = client.post(f"/api/projects/{pid}/extraction/pack/import", headers=h, files={"file": ("x.csv", b"a,b\n1,2\n", "text/csv")})
+    assert bad.status_code == 400

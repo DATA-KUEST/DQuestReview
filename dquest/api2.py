@@ -1,6 +1,7 @@
 """Review methods, reporting checklists, GRADE, meta-analysis, literature search, open-access PDFs,
 stopping rules, per-user settings and desktop-mode endpoints."""
 import io
+from collections import Counter
 import json
 import math
 import os
@@ -12,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 from scipy import stats
@@ -1013,3 +1014,202 @@ def suggest_terms(pid: int, n: int = 12, user=Depends(cu)):
             out.append((vocab[j], int(a[j]), int(b[j])))
         return out
     return {"mode": "votes", "include": pick(1), "exclude": pick(-1), "n_include": A, "n_exclude": B}
+
+
+# ======================================================================= charting pack (Claude subscription workflow)
+PACK_META = ["study_id", "study", "title", "year", "doi", "file", "source"]
+EVID = " | evidence"
+
+
+def _pack_columns(fields):
+    """Field id -> CSV header, using the exact field names (made unique if two fields share a name)."""
+    seen, cols = Counter(), {}
+    for f in fields:
+        name = re.sub(r"\s+", " ", f["name"]).strip()
+        seen[name.lower()] += 1
+        cols[f["id"]] = name if seen[name.lower()] == 1 else f"{name} ({seen[name.lower()]})"
+    return cols
+
+
+def _safe(s, n=40):
+    return re.sub(r"[^A-Za-z0-9]+", "-", s or "").strip("-")[:n] or "study"
+
+
+def _field_spec(f):
+    opts = json.loads(f.get("options") or "[]") if isinstance(f.get("options"), str) else (f.get("options") or [])
+    kind = {"number": "number as reported", "boolean": "Yes, No or NR", "longtext": "text (may be a few sentences)",
+            "select": "one of: " + "; ".join(opts) + " (or Other: <value>, or NR)" if opts else "text"}.get(f["ftype"], "short text")
+    return kind, (f.get("hint") or "").strip()
+
+
+def _pack_prompt(p, fields, cols, n_studies, n_pdf, charting):
+    task = "data charting" if charting else "data extraction"
+    lines = []
+    for f in fields:
+        kind, hint = _field_spec(f)
+        lines.append(f"- **{cols[f['id']]}** ({kind}){': ' + hint if hint else ''}")
+    return f"""# Prompt: {task} for DQuestReview
+
+You are helping with {task} for an evidence synthesis. A human reviewer will check every value you give
+against your quote before it is used, so accuracy and honest "NR" answers matter more than completeness.
+
+{_review_context(p)}
+
+## Files
+- `charting_template.csv`: one row per included study ({n_studies} studies).
+- `pdfs/`: full texts ({n_pdf} studies). The `file` column names the file for each row.
+- `abstracts/`: title and abstract for studies without a PDF (their `source` is `abstract`).
+
+## Fields to fill
+For every row, fill each field column below **and** the matching `<field>{EVID}` column.
+
+{chr(10).join(lines)}
+
+## Rules
+1. Report values as the study states them, concisely. Read tables and figure captions as well as the text.
+2. Do not infer, calculate or convert values the study does not report. If a value is not reported, write `NR` and leave its evidence empty.
+3. Evidence: a short verbatim quote from the study (under 40 words), starting with the page number when you can tell it, e.g. `p.4: "..."`.
+4. Choice fields: use one of the listed options exactly, or `Other: <value>`. Yes/No fields: `Yes`, `No` or `NR`.
+5. Do not change the `study_id`, `study`, `title`, `year`, `doi`, `file` or `source` columns, the headers, or the row order. Do not add columns.
+6. Work through the studies one at a time and save after each one, so no work is lost if you stop.
+7. Save the result as `charting_results.csv` (UTF-8, comma-separated, standard CSV quoting).
+8. When you finish, list any studies you could not read or were unsure about.
+"""
+
+
+def _pack_readme(p, n_studies, n_pdf, charting):
+    task = "charting" if charting else "extraction"
+    missing = n_studies - n_pdf
+    return f"""# DQuestReview {task} pack: {p['name']}
+
+This pack lets Claude fill in your {task} form using your Claude subscription (Claude Code or claude.ai)
+instead of an API key. Claude's values come back into DQuestReview as **✦ to verify** suggestions with quotes;
+nothing counts until a reviewer checks and saves each study.
+
+Contents: `charting_template.csv`, `PROMPT.md`, `pdfs/` ({n_pdf} PDFs){f", `abstracts/` ({missing} studies without a PDF)" if missing else ""}.
+
+## Option A: Claude Code (best for many studies)
+1. Unzip this pack into a folder.
+2. Open a terminal in that folder and run `claude`.
+3. Type: `Follow the instructions in PROMPT.md for every study.`
+4. When it finishes, check that `charting_results.csv` exists.
+
+## Option B: claude.ai
+1. Start a new chat and upload `charting_template.csv`, `PROMPT.md` and the PDFs for about 5 to 10 studies.
+2. Type: `Follow PROMPT.md for the studies whose PDFs I uploaded. Return only those rows as a CSV file.`
+3. Download the CSV and import it. Repeat for the next batch; each import adds to the earlier ones.
+
+## Import the results
+In DQuestReview open **{"Data charting" if charting else "Data extraction"} → Import Claude's results** and upload the CSV.
+Rows you leave empty are ignored, so partial files are fine.
+
+## Notes
+- Subscription plans have usage limits; long PDFs use more. Claude Code can pick up where it stopped.
+- Do not rename the column headers or the `study_id` values: they link the results to your studies.
+- If you change the form in DQuestReview, download a new pack.
+- Report AI-assisted {task} with human verification in your methods.
+"""
+
+
+@router.get("/api/projects/{pid}/extraction/pack")
+def charting_pack(pid: int, user=Depends(cu)):
+    import csv
+    import tempfile
+    import zipfile
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+    p = M.membership(pid, user)
+    fields = db.rows("SELECT * FROM extraction_fields WHERE project_id=? ORDER BY position, id", (pid,))
+    if not fields:
+        raise HTTPException(400, "Set up the form first")
+    inc = M._included(p)
+    if not inc:
+        raise HTTPException(400, "No included studies yet")
+    charting = p.get("review_type") == "scoping_review"
+    cols = _pack_columns(fields)
+    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    tmp.close()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(PACK_META + [h for f in fields for h in (cols[f["id"]], cols[f["id"]] + EVID)])
+    n_pdf = 0
+    with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as z:
+        for r in inc:
+            sid = f"DQ{r['id']}"
+            path = M.pdf_dir() / f"{pid}_{r['id']}.pdf"
+            if r["pdf_name"] and path.exists():
+                fname = f"pdfs/{sid}_{_safe(M.study_label(r))}.pdf"
+                z.write(path, fname, compress_type=zipfile.ZIP_STORED)
+                src, n_pdf = "PDF", n_pdf + 1
+            else:
+                fname = f"abstracts/{sid}_{_safe(M.study_label(r))}.txt"
+                z.writestr(fname, f"Title: {r['title']}\nAuthors: {r['authors']}\nYear: {r['year']}\nJournal: {r['journal']}\n"
+                                  f"DOI: {r['doi']}\n\nAbstract:\n{r['abstract'] or '(no abstract available)'}\n")
+                src = "abstract"
+            w.writerow([sid, M.study_label(r), r["title"], r["year"], r["doi"], fname, src] + [""] * (2 * len(fields)))
+        z.writestr("charting_template.csv", "﻿" + buf.getvalue())
+        z.writestr("PROMPT.md", _pack_prompt(p, fields, cols, len(inc), n_pdf, charting))
+        z.writestr("README.md", _pack_readme(p, len(inc), n_pdf, charting))
+    name = f"{_safe(p['name'], 30)}_{'charting' if charting else 'extraction'}_pack_{date.today().isoformat()}.zip"
+    return FileResponse(tmp.name, media_type="application/zip", filename=name, background=BackgroundTask(os.unlink, tmp.name))
+
+
+@router.post("/api/projects/{pid}/extraction/pack/import")
+async def charting_pack_import(pid: int, file: UploadFile = File(...), user=Depends(cu)):
+    """Load a filled charting CSV as Claude suggestions (✦ to verify); never as saved extractions."""
+    import csv
+    p = M.membership(pid, user)
+    raw = await file.read()
+    if len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(400, "File too large")
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    text = "\n".join(l for l in text.splitlines() if not l.strip().startswith("```"))
+    first = text.split("\n", 1)[0]
+    delim = max(",;\t", key=first.count)  # Excel saves with ";" in some locales; quoting stays standard
+    rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+    if not rows:
+        raise HTTPException(400, "The file is empty")
+    head = [h.strip() for h in rows[0]]
+    norm = lambda s: re.sub(r"\s+", " ", s or "").strip().lower()
+    fields = db.rows("SELECT * FROM extraction_fields WHERE project_id=? ORDER BY position, id", (pid,))
+    cols = _pack_columns(fields)
+    hidx = {norm(h): i for i, h in enumerate(head)}
+    if "study_id" not in hidx and "study" not in hidx:
+        raise HTTPException(400, "No study_id column found. Upload the CSV made from the charting pack template.")
+    vcol = {fid: hidx.get(norm(name)) for fid, name in cols.items()}
+    ecol = {fid: hidx.get(norm(name + EVID)) for fid, name in cols.items()}
+    known = set(PACK_META) | {norm(c) for c in cols.values()} | {norm(c + EVID) for c in cols.values()}
+    unknown = [h for h in head if h and norm(h) not in known]
+    missing = [cols[f] for f, i in vcol.items() if i is None]
+    if all(i is None for i in vcol.values()):
+        raise HTTPException(400, "None of the columns match your form's field names. Download a new pack if you changed the form.")
+    inc = {r["id"]: r for r in M._included(p)}
+    by_label = {norm(M.study_label(r)): rid for rid, r in inc.items()}
+    imported, skipped = 0, []
+    cell = lambda row, i: row[i].strip() if i is not None and i < len(row) else ""
+    for n, row in enumerate(rows[1:], start=2):
+        if not any(c.strip() for c in row):
+            continue
+        sid = cell(row, hidx.get("study_id"))
+        m = re.fullmatch(r"(?i)dq\s*(\d+)", sid)
+        rid = int(m.group(1)) if m else by_label.get(norm(cell(row, hidx.get("study"))))
+        label = sid or cell(row, hidx.get("study")) or f"row {n}"
+        if rid not in inc:
+            skipped.append({"row": n, "study": label, "reason": "not an included study in this review"})
+            continue
+        data = {str(fid): {"value": cell(row, vcol[fid]), "evidence": cell(row, ecol[fid])} for fid in cols if vcol[fid] is not None}
+        if not any(d["value"] for d in data.values()):
+            skipped.append({"row": n, "study": label, "reason": "no values filled in"})
+            continue
+        src = cell(row, hidx.get("source")).lower()
+        source = "imported CSV · " + ("PDF" if src == "pdf" else "abstract" if src == "abstract" else "file")
+        db.execute("INSERT INTO ai_extractions(ref_id, project_id, data, source, model) VALUES (?,?,?,?,?) "
+                   "ON CONFLICT(ref_id) DO UPDATE SET data=excluded.data, source=excluded.source, model=excluded.model, "
+                   "created_at=CURRENT_TIMESTAMP", (rid, pid, json.dumps(data), source, "Claude (subscription, imported)"))
+        imported += 1
+    return {"imported": imported, "skipped": skipped, "unknown_columns": unknown, "missing_fields": missing}

@@ -43,6 +43,8 @@ Each review type gets its own question framework, reporting guideline, flow-diag
 **Appraisal, extraction and synthesis**
 - Risk-of-bias templates: RoB 2, ROBINS-I, Newcastle–Ottawa, QUADAS-2 and CASP qualitative, or build your own. Each reviewer assesses independently, then a consensus is recorded.
 - Custom extraction or charting forms, with starter templates per review type. Reviewers extract in duplicate before consensus, and Claude can suggest values.
+- **Charting pack (Claude subscription, no API key):** download a zip with the included studies' PDFs, a CSV template with your field names and study IDs, and a ready-made prompt.
+  Run it in Claude Code or claude.ai, then import the filled CSV. Values appear as *✦ to verify* with their quotes and count only after a reviewer checks and saves them.
 - **Meta-analysis:**
   - Effect measures: OR, RR, RD, MD, SMD (Hedges' g), pooled proportions (logit, Freeman–Tukey, raw) and generic inverse variance.
   - Models: REML (default), DerSimonian–Laird or fixed effect, with optional Hartung–Knapp.
