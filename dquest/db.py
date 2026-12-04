@@ -177,6 +177,14 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS ai_extractions (
+    ref_id INTEGER PRIMARY KEY REFERENCES refs(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',   -- {field_id: {"value": ..., "evidence": ...}}
+    source TEXT DEFAULT '',            -- PDF | full text | abstract
+    model TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS extractions (
     id INTEGER PRIMARY KEY,
     ref_id INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,

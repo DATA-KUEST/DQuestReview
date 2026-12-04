@@ -90,31 +90,56 @@ def ml_estimate(refs: list, labels: dict, criteria: str = "", cache_key=None):
 
 
 # ------------------------------------------------------------------ Claude
+def saved_api_key() -> str:
+    """API key pasted in DQuestReview's Settings (desktop), stored in the local database."""
+    try:
+        from . import db
+        return db.get_setting("anthropic_api_key", "") or ""
+    except Exception:
+        return ""
+
+
+def key_source() -> str:
+    if saved_api_key():
+        return "settings"
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return "environment"
+    return "enabled" if os.environ.get("DQUEST_LLM_ENABLED") else ""
+
+
 def llm_available() -> bool:
     try:
         import anthropic  # noqa: F401
     except ImportError:
         return False
-    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-                or os.environ.get("DQUEST_LLM_ENABLED"))
+    return bool(key_source())
 
 
 _client = None
+_client_key = ""
 
 
 def _get_client():
-    global _client
-    if _client is None:
+    global _client, _client_key
+    key = saved_api_key()
+    if _client is None or key != _client_key:
         import anthropic
-        _client = anthropic.Anthropic()
+        _client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+        _client_key = key
     return _client
 
 
-def _call_json(system: str, user: str, schema: dict, effort: str = "low") -> dict:
+def check_key(key: str) -> None:
+    """Raise if the key cannot reach the model (one free metadata call, no tokens billed)."""
+    import anthropic
+    anthropic.Anthropic(api_key=key, max_retries=1, timeout=20).models.retrieve(MODEL)
+
+
+def _call_json(system: str, user, schema: dict, effort: str = "low", max_tokens: int = 4000) -> dict:
     client = _get_client()
     resp = client.beta.messages.create(
         model=MODEL,
-        max_tokens=4000,
+        max_tokens=max_tokens,
         system=system,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
@@ -174,22 +199,28 @@ def llm_screen_many(project: dict, refs: list, workers: int = 6) -> list:
 
 
 EXTRACT_SYSTEM = (
-    "You extract data from research papers for a systematic review. For each requested field "
-    "return the value as reported in the paper. If a value is not reported write 'NR'. Do not "
-    "infer or calculate values that are not in the text. Provide a short verbatim quote as "
-    "evidence when possible."
+    "You extract data from research papers for an evidence synthesis (systematic or scoping review). "
+    "For each requested field, return the value as reported in the paper, concisely. Read tables and "
+    "figure captions as well as the text. If a value is not reported, write 'NR'. Do not infer or "
+    "calculate values the paper does not report. For every value, give a short verbatim quote from the "
+    "paper as evidence, and the page number when you can tell it (e.g. 'p.4: ...'). Keep evidence under "
+    "40 words; leave it empty for NR."
 )
 
+MAX_PDF_BYTES = 30 * 1024 * 1024
 
-def llm_extract(fields: list, ref: dict) -> dict:
+
+def extraction_schema(fields: list) -> dict:
     props = {}
     for f in fields:
-        desc = f["name"] + (f" — {f['hint']}" if f.get("hint") else "")
-        opts = json.loads(f.get("options") or "[]")
+        desc = f["name"] + (f" - {f['hint']}" if f.get("hint") else "")
+        opts = json.loads(f.get("options") or "[]") if isinstance(f.get("options"), str) else (f.get("options") or [])
         if f["ftype"] == "select" and opts:
-            desc += f". Choose one of: {', '.join(opts)} (or NR)"
+            desc += f". Choose one of: {', '.join(opts)} (or NR, or Other: <value>)"
         if f["ftype"] == "boolean":
             desc += ". Answer Yes, No or NR"
+        if f["ftype"] == "number":
+            desc += ". A number as reported, or NR"
         props[str(f["id"])] = {
             "type": "object",
             "description": desc,
@@ -197,13 +228,24 @@ def llm_extract(fields: list, ref: dict) -> dict:
             "required": ["value", "evidence"],
             "additionalProperties": False,
         }
-    schema = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-    body = ref.get("fulltext") or ""
-    source = "full text" if body else "abstract only (no full text uploaded)"
-    if not body:
-        body = ref.get("abstract") or ""
-    user = (
-        f"Fields to extract:\n" + "\n".join(f"- [{f['id']}] {f['name']}" + (f": {f['hint']}" if f.get('hint') else "") for f in fields)
-        + f"\n\nSource: {source}\nTitle: {ref.get('title')}\nAuthors: {ref.get('authors')}\nYear: {ref.get('year')}\n\n{body}"
-    )
-    return _call_json(EXTRACT_SYSTEM, user, schema, effort="medium")
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def llm_extract(fields: list, ref: dict, pdf_bytes: bytes = None, review_context: str = "") -> dict:
+    """Returns {"data": {field_id: {"value", "evidence"}}, "source": "PDF" | "full text" | "abstract"}.
+    The PDF itself is sent when available so Claude can read tables and layout, not just extracted text."""
+    field_list = "\n".join(f"- [{f['id']}] {f['name']}" + (f": {f['hint']}" if f.get("hint") else "") for f in fields)
+    head = (f"{review_context}\n\n" if review_context else "") + f"Fields to extract:\n{field_list}\n\n" \
+        f"Paper: {ref.get('title')}\nAuthors: {ref.get('authors')}\nYear: {ref.get('year')}\n"
+    if pdf_bytes and len(pdf_bytes) <= MAX_PDF_BYTES:
+        import base64
+        content = [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                    "data": base64.standard_b64encode(pdf_bytes).decode()}},
+                   {"type": "text", "text": head + "\nThe full paper is attached as a PDF."}]
+        source = "PDF"
+    elif ref.get("fulltext"):
+        content, source = head + "\nFull text:\n" + ref["fulltext"], "full text"
+    else:
+        content, source = head + "\nOnly the abstract is available:\n" + (ref.get("abstract") or "(no abstract)"), "abstract"
+    data = _call_json(EXTRACT_SYSTEM, content, extraction_schema(fields), effort="medium", max_tokens=16000)
+    return {"data": data, "source": source}

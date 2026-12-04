@@ -981,17 +981,17 @@ def save_extraction(pid: int, rid: int, body: ExtractionIn, user=Depends(current
 
 @app.post("/api/projects/{pid}/refs/{rid}/extraction/ai")
 def ai_extract(pid: int, rid: int, user=Depends(current_user)):
-    membership(pid, user)
+    from . import api2
+    p = membership(pid, user)
     if not ai.llm_available():
-        raise HTTPException(400, "Claude is not configured on the server (set ANTHROPIC_API_KEY)")
-    fields = db.rows("SELECT * FROM extraction_fields WHERE project_id=? ORDER BY position, id", (pid,))
-    if not fields:
-        raise HTTPException(400, "Define extraction fields first")
-    r = db.row("SELECT * FROM refs WHERE id=? AND project_id=?", (rid, pid))
+        raise HTTPException(400, "Claude is not set up: add an Anthropic API key in Settings")
     try:
-        return {"suggestions": ai.llm_extract(fields, r), "source": "full text" if r["fulltext"] else "abstract"}
+        out = api2.ai_extract_one(p, rid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(502, f"AI extraction failed: {e}")
+    return {"suggestions": out["data"], "source": out["source"]}
 
 
 # ======================================================================= PRISMA
@@ -1069,6 +1069,13 @@ def _extraction_rows(p, user, consensus_only=False):
         s = studies[e["ref_id"]]
         seen.add(e["ref_id"])
         out.append([s["label"], s["title"], s["doi"], e["reviewer"]] + [e["data"].get(str(f["id"]), "") for f in fields])
+    if not consensus_only:  # Claude's values, kept separate from reviewers' and labelled as such
+        for a in db.rows("SELECT ref_id, data, source FROM ai_extractions WHERE project_id=?", (p["id"],)):
+            if a["ref_id"] in studies:
+                d, s = json.loads(a["data"]), studies[a["ref_id"]]
+                seen.add(a["ref_id"])
+                out.append([s["label"], s["title"], s["doi"], f"Claude (AI, unverified; {a['source']})"]
+                           + [(d.get(str(f["id"])) or {}).get("value", "") for f in fields])
     for sid, s in studies.items():  # included studies not yet extracted
         if sid not in seen:
             out.append([s["label"], s["title"], s["doi"], ""] + [""] * len(fields))

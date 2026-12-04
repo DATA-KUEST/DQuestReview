@@ -684,3 +684,133 @@ def complete_abstracts(pid: int, body: CompleteIn, user=Depends(cu)):
             pass
     return {"checked": len(refs), "updated": updated, "not_found": len(refs) - len(found),
             "title_lookups_skipped": max(0, len([r for r in refs if r["id"] not in found and not r["doi"] and not r["pmid"]]) - len(by_title))}
+
+
+# ======================================================================= AI data extraction / charting
+_ai_jobs = {}   # (db path, pid) -> job dict; one bulk run per project at a time
+
+
+def _review_context(p):
+    rt = methods.review_type(p.get("review_type"))
+    q = M.project_question_text(p) if hasattr(M, "project_question_text") else (p.get("question") or "")
+    return f"Review type: {rt['name']}.\n{q}".strip()
+
+
+def ai_extract_one(p, rid):
+    fields = db.rows("SELECT * FROM extraction_fields WHERE project_id=? ORDER BY position, id", (p["id"],))
+    if not fields:
+        raise ValueError("Set up the charting/extraction form first")
+    r = db.row("SELECT * FROM refs WHERE id=? AND project_id=?", (rid, p["id"]))
+    if not r:
+        raise ValueError("Record not found")
+    pdf = None
+    path = M.pdf_dir() / f"{p['id']}_{rid}.pdf"
+    if r["pdf_name"] and path.exists():
+        pdf = path.read_bytes()
+    out = ai.llm_extract(fields, r, pdf, _review_context(p))
+    db.execute("INSERT INTO ai_extractions(ref_id, project_id, data, source, model) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(ref_id) DO UPDATE SET data=excluded.data, source=excluded.source, model=excluded.model, "
+               "created_at=CURRENT_TIMESTAMP", (rid, p["id"], json.dumps(out["data"]), out["source"], ai.MODEL))
+    return out
+
+
+class AIRunIn(BaseModel):
+    redo: bool = False          # re-extract studies that already have AI values (e.g. after changing the form)
+    ref_ids: Optional[list] = None
+
+
+@router.get("/api/projects/{pid}/extraction/ai")
+def ai_extraction_list(pid: int, user=Depends(cu)):
+    p = M.membership(pid, user)
+    inc = {r["id"] for r in M._included(p)}
+    rows = [dict(r, data=json.loads(r["data"])) for r in
+            db.rows("SELECT ref_id, data, source, model, created_at FROM ai_extractions WHERE project_id=?", (pid,))
+            if r["ref_id"] in inc]
+    job = _ai_jobs.get((str(db.db_path()), pid))
+    with_pdf = sum(1 for r in M._included(p) if r["pdf_name"])
+    return {"available": ai.llm_available(), "model": ai.MODEL, "included": len(inc), "with_pdf": with_pdf,
+            "done": len(rows), "items": rows,
+            "job": {k: v for k, v in job.items() if k != "thread"} if job else None}
+
+
+@router.post("/api/projects/{pid}/extraction/ai/run")
+def ai_extraction_run(pid: int, body: AIRunIn, user=Depends(cu)):
+    import threading
+    p = M.membership(pid, user)
+    if not ai.llm_available():
+        raise HTTPException(400, "Claude is not set up: add an Anthropic API key in Settings")
+    if not db.rows("SELECT id FROM extraction_fields WHERE project_id=? LIMIT 1", (pid,)):
+        raise HTTPException(400, "Set up the charting/extraction form first")
+    key = (str(db.db_path()), pid)
+    if _ai_jobs.get(key, {}).get("running"):
+        raise HTTPException(409, "A Claude extraction run is already in progress for this review")
+    done = {r["ref_id"] for r in db.rows("SELECT ref_id FROM ai_extractions WHERE project_id=?", (pid,))}
+    todo = [r["id"] for r in M._included(p) if body.redo or r["id"] not in done]
+    if body.ref_ids:
+        want = {int(i) for i in body.ref_ids}
+        todo = [i for i in todo if i in want]
+    job = {"running": True, "total": len(todo), "done": 0, "failed": [], "started": datetime.now(timezone.utc).isoformat(),
+           "cancel": False}
+    _ai_jobs[key] = job
+    def run():
+        def one(rid):
+            if job["cancel"]:
+                return
+            try:
+                ai_extract_one(p, rid)
+            except Exception as e:  # keep going; report per study
+                title = (db.row("SELECT title FROM refs WHERE id=?", (rid,)) or {}).get("title", "")
+                job["failed"].append({"ref_id": rid, "title": title, "error": f"{type(e).__name__}: {e}"[:300]})
+                if type(e).__name__ in ("AuthenticationError", "PermissionDeniedError", "NotFoundError"):
+                    job["cancel"] = True  # the key or model is wrong: every other study would fail the same way
+                    job["stopped_reason"] = "The API key was rejected or cannot use this model. Check it in Settings."
+            finally:
+                job["done"] += 1
+        try:
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                list(ex.map(one, todo))
+        finally:
+            job["running"] = False
+            job["finished"] = datetime.now(timezone.utc).isoformat()
+
+    threading.Thread(target=run, daemon=True).start()
+    return {k: v for k, v in job.items()}
+
+
+@router.post("/api/projects/{pid}/extraction/ai/cancel")
+def ai_extraction_cancel(pid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    job = _ai_jobs.get((str(db.db_path()), pid))
+    if job:
+        job["cancel"] = True
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Anthropic API key (desktop app)
+class KeyIn(BaseModel):
+    key: str = ""
+
+
+def _key_ui_allowed(request: Request) -> bool:
+    return (_is_desktop() and _is_local(request)) or os.environ.get("DQUEST_ALLOW_KEY_UI") == "1"
+
+
+@router.get("/api/ai/key")
+def ai_key_status(request: Request, user=Depends(cu)):
+    k = ai.saved_api_key()
+    return {"source": ai.key_source(), "saved_hint": (k[:10] + "…" + k[-4:]) if k else "",
+            "can_edit": _key_ui_allowed(request), "model": ai.MODEL}
+
+
+@router.put("/api/ai/key")
+def ai_key_save(body: KeyIn, request: Request, user=Depends(cu)):
+    if not _key_ui_allowed(request):
+        raise HTTPException(403, "On a shared server the API key is set by the administrator (ANTHROPIC_API_KEY)")
+    key = body.key.strip()
+    if key:
+        try:
+            ai.check_key(key)
+        except Exception as e:
+            raise HTTPException(400, f"That key did not work: {type(e).__name__}: {str(e)[:200]}")
+    db.set_setting("anthropic_api_key", key)
+    return ai_key_status(request, user)

@@ -596,21 +596,28 @@ function robTemplateForm() {
 
 /* ------------------------------------------------------------ data extraction */
 async function viewExtraction(selected) {
-  const ov = await api("GET", P("/extraction"));
+  const [ov, aix] = await Promise.all([api("GET", P("/extraction")), api("GET", P("/extraction/ai")).catch(() => null)]);
   const F = ov.fields;
+  ov.ai = Object.fromEntries((aix?.items || []).map((a) => [a.ref_id, a]));
   const pick = (rid) => ov.entries.find((e) => e.ref_id === rid && e.user_id === 0) || ov.entries.find((e) => e.ref_id === rid && e.user_id === S.user.id);
-  app.innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">Data extraction</h2><span class="spacer"></span>
+  const charting = S.project.review_type === "scoping_review";
+  const aiVal = (rid, fid) => ov.ai[rid]?.data?.[fid]?.value ?? "";
+  app.innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">${charting ? "Data charting" : "Data extraction"}</h2><span class="spacer"></span>
     <a class="btn" href="${dl("/export/extraction?fmt=csv")}">Export CSV</a><a class="btn" href="${dl("/export/extraction?fmt=xlsx")}">Export Excel</a>
     ${isOwner() ? `<button id="fm">Edit form</button>` : ""}</div>
-    <p class="muted small">Table shows consensus values where they exist (✓), otherwise yours. Click a study to extract.${S.ai.llm_available ? " ✦ AI suggestions read the uploaded PDF (or the abstract if none)." : ""}</p>
+    <p class="muted small">Table shows consensus values (✓) where they exist, otherwise yours, otherwise Claude's suggestions (<i>✦ italics</i>, not yet checked). Click a study to ${charting ? "chart" : "extract"} it.</p>
+    ${F.length && ov.studies.length ? `<div id="aipanel"></div>` : ""}
     ${!F.length ? `<p>No fields defined yet. ${isOwner() ? `<button id="std">Add standard fields</button> (country, design, sample size, PICO, outcomes, results…) or <a href="#" id="fm2">build your own</a>.` : "Ask an owner to set up the extraction form."}</p>` : ""}
-    ${F.length && ov.studies.length ? `<div class="scroll-x"><table><tr><th>Study</th>${F.map((f) => `<th>${esc(f.name)}</th>`).join("")}</tr>
-      ${ov.studies.map((s) => { const e = pick(s.id); return `<tr class="click" data-id="${s.id}"><td><b>${esc(s.label)}</b>${e?.user_id === 0 ? " ✓" : ""}</td>
-      ${F.map((f) => `<td class="cell-trunc" title="${esc(e?.data[f.id] ?? "")}">${esc(e?.data[f.id] ?? "")}</td>`).join("")}</tr>`; }).join("")}</table></div>`
+    ${F.length && ov.studies.length ? `<div class="scroll-x"><table><tr><th>Study</th><th>Status</th>${F.map((f) => `<th>${esc(f.name)}</th>`).join("")}</tr>
+      ${ov.studies.map((s) => { const e = pick(s.id); const a = !e && ov.ai[s.id];
+        const status = e?.user_id === 0 ? `<span class="pill include">consensus</span>` : e ? `<span class="pill maybe">yours</span>` : a ? `<span class="pill" title="Claude's values from the ${esc(a.source)}; open the study to check and save them">✦ to verify</span>` : `<span class="muted small">not started</span>`;
+        return `<tr class="click" data-id="${s.id}"><td><b>${esc(s.label)}</b></td><td>${status}</td>
+      ${F.map((f) => { const v = e ? e.data[f.id] ?? "" : aiVal(s.id, f.id); return `<td class="cell-trunc" title="${esc(v)}">${a && v ? `<i class="muted">✦ ${esc(v)}</i>` : esc(v)}</td>`; }).join("")}</tr>`; }).join("")}</table></div>`
       : F.length ? `<p class="muted">No included studies yet.</p>` : ""}</div><div id="xform"></div>`;
   $("#std") && ($("#std").onclick = async () => { await api("POST", P("/fields/template")); viewExtraction(); });
   [$("#fm"), $("#fm2")].forEach((b) => b && (b.onclick = (e) => { e.preventDefault(); fieldManager(F); }));
   $$("tr[data-id]").forEach((tr) => (tr.onclick = () => extractionForm(ov, +tr.dataset.id)));
+  renderAIPanel($("#aipanel"), aix, () => viewExtraction());
   if (selected) extractionForm(ov, selected);
 }
 
@@ -630,13 +637,22 @@ function extractionForm(ov, rid) {
   const cons = ov.entries.find((e) => e.ref_id === rid && e.user_id === 0);
   const others = ov.entries.filter((e) => e.ref_id === rid && e.user_id !== S.user.id);
   const base = mine || cons;
+  const aiRec = ov.ai?.[rid];
+  const aiFill = (f) => {  // Claude's value mapped onto the field's input type
+    let v = aiRec?.data?.[f.id]?.value ?? "";
+    if (f.ftype === "select" && v && !f.options.includes(v)) v = /^nr$/i.test(v) ? "NR" : "Other";
+    if (f.ftype === "boolean" && v && !["Yes", "No", "NR"].includes(v)) v = "";
+    return v;
+  };
+  const aiNote = (f) => { const a = aiRec?.data?.[f.id]; return a && a.value ? `✦ Claude (${esc(aiRec.source)}): <b>${esc(a.value)}</b>${a.evidence ? ` — “${esc(a.evidence)}”` : ""}` : ""; };
   $("#xform").innerHTML = `<div class="${s.has_pdf ? "split" : ""}"><div class="panel"><div class="row"><h3 style="margin:0">${esc(s.label)}</h3><span class="spacer"></span>
-    ${S.ai.llm_available ? `<button id="aix">✦ Suggest with AI</button>` : ""}</div>
+    ${S.ai.llm_available ? `<button id="aix">${aiRec ? "✦ Re-run Claude on this study" : "✦ Suggest with Claude"}</button>` : ""}</div>
     <p class="muted small">${esc(s.title)} ${s.doi ? `· doi:${esc(s.doi)}` : ""}</p>
+    ${aiRec && !base ? `<div class="ai-box small">✦ Claude's values from the <b>${esc(aiRec.source)}</b> are filled in below. Check each one against the paper (quotes are shown under each field), correct anything wrong, then save. Nothing counts until you save.</div>` : ""}
     <form id="xf">${ov.fields.map((f) => `<label>${esc(f.name)} ${f.hint ? `<span class="hint">— ${esc(f.hint)}</span>` : ""}</label>
-      ${fieldInput(f, base?.data[f.id])}<div class="evidence" id="ev_${f.id}"></div>
+      ${fieldInput(f, base ? base.data[f.id] : aiFill(f))}<div class="evidence small" id="ev_${f.id}">${aiNote(f)}</div>
       ${others.filter((o) => o.data[f.id]).map((o) => `<div class="small muted">${esc(o.reviewer)}: ${esc(o.data[f.id])}</div>`).join("")}`).join("")}
-    <div class="row" style="margin-top:14px"><button class="primary" data-c="0">Save my extraction</button>
+    <div class="row" style="margin-top:14px"><button class="primary" data-c="0">${S.project.review_type === "scoping_review" ? "Save my charting" : "Save my extraction"}</button>
       ${isOwner() ? `<button data-c="1">Save as consensus</button>` : ""}</div></form></div>
     ${s.has_pdf ? `<div class="panel"><iframe class="pdf" src="${dl(`/refs/${rid}/pdf`)}"></iframe></div>` : ""}</div>`;
   $("#xform").scrollIntoView({ behavior: "smooth" });
@@ -653,12 +669,13 @@ function extractionForm(ov, rid) {
     e.target.disabled = true; e.target.textContent = "Reading…";
     try {
       const r = await api("POST", P(`/refs/${rid}/extraction/ai`));
+      ov.ai[rid] = { data: r.suggestions, source: r.source };
       ov.fields.forEach((f) => {
         const sug = r.suggestions[f.id];
         if (!sug) return;
         const el = $(`[name="f_${f.id}"]`);
         if (el && !el.value) {
-          if (el.tagName === "SELECT" && ![...el.options].some((o) => o.text === sug.value)) el.value = sug.value === "NR" ? "NR" : "Other";
+          if (el.tagName === "SELECT" && ![...el.options].some((o) => o.text === sug.value)) el.value = /^nr$/i.test(sug.value) ? "NR" : "Other";
           else el.value = sug.value;
         }
         $(`#ev_${f.id}`).textContent = `AI (${r.source}): ${sug.value}${sug.evidence ? ` — “${sug.evidence}”` : ""}`;

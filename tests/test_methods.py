@@ -250,3 +250,78 @@ def test_default_exclusion_reasons_follow_framework(client):
     own = client.post("/api/projects", headers=h, json={"name": "x", "review_type": "scoping_review", "exclusion_reasons": ["A"]}).json()
     assert own["exclusion_reasons"] == ["A"]
     assert client.get("/api/methods").json()["review_types"]["scoping_review"]["exclusion_reasons"][1] == "Wrong concept"
+
+
+def test_bulk_ai_charting_with_stub(client, monkeypatch):
+    """Bulk Claude charting: every included study, PDF sent as a document when uploaded, values stored with
+    evidence, never written into a reviewer's or the consensus extraction."""
+    import json as _json
+    import time
+    from types import SimpleNamespace as NS
+    from dquest import ai
+    from tests.test_app import _tiny_pdf
+
+    calls = []
+
+    class Msgs:
+        def create(self, **kw):
+            calls.append(kw)
+            props = kw["output_config"]["format"]["schema"]["properties"]
+            out = {k: {"value": "Random forest", "evidence": "p.3: we trained a random forest"} for k in props}
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=_json.dumps(out))])
+
+    monkeypatch.setattr(ai, "_client", NS(beta=NS(messages=Msgs())))
+    h = auth(client, "chart")
+    pid = client.post("/api/projects", headers=h, json={"name": "C", "review_type": "scoping_review"}).json()["id"]
+    upload(client, h, pid, "a.ris", RIS, "DB")
+    refs = client.get(f"/api/projects/{pid}/refs", headers=h).json()["items"]
+    for r in refs:
+        for stage in ("ta", "ft"):
+            client.post(f"/api/projects/{pid}/refs/{r['id']}/vote", headers=h, json={"stage": stage, "decision": "include"})
+    client.post(f"/api/projects/{pid}/refs/{refs[0]['id']}/pdf", headers=h, files={"file": ("p.pdf", _tiny_pdf(), "application/pdf")})
+
+    st = client.get(f"/api/projects/{pid}/extraction/ai", headers=h).json()
+    assert st["available"] is False and st["included"] == 2
+    assert client.post(f"/api/projects/{pid}/extraction/ai/run", headers=h, json={}).status_code == 400  # no key yet
+
+    monkeypatch.setenv("DQUEST_LLM_ENABLED", "1")
+    assert client.post(f"/api/projects/{pid}/extraction/ai/run", headers=h, json={}).status_code == 400  # no form yet
+    client.post(f"/api/projects/{pid}/fields", headers=h, json={"name": "ML algorithm", "ftype": "text"})
+    job = client.post(f"/api/projects/{pid}/extraction/ai/run", headers=h, json={}).json()
+    assert job["total"] == 2
+    for _ in range(100):
+        st = client.get(f"/api/projects/{pid}/extraction/ai", headers=h).json()
+        if not st["job"]["running"]:
+            break
+        time.sleep(0.05)
+    assert st["done"] == 2 and st["job"]["failed"] == [] and st["with_pdf"] == 1
+    by_ref = {i["ref_id"]: i for i in st["items"]}
+    assert by_ref[refs[0]["id"]]["source"] == "PDF" and by_ref[refs[1]["id"]]["source"] == "abstract"
+    assert list(by_ref[refs[0]["id"]]["data"].values())[0]["evidence"].startswith("p.3")
+    docs = [c for c in calls if isinstance(c["messages"][0]["content"], list)]
+    assert len(docs) == 1 and docs[0]["messages"][0]["content"][0]["type"] == "document"
+    assert "Review type: Scoping review" in docs[0]["messages"][0]["content"][1]["text"]
+    # AI values are suggestions only: no reviewer or consensus extraction was written
+    assert client.get(f"/api/projects/{pid}/extraction", headers=h).json()["entries"] == []
+    # a second run skips studies already done unless redo is asked for
+    assert client.post(f"/api/projects/{pid}/extraction/ai/run", headers=h, json={}).json()["total"] == 0
+    # AI rows appear in the extraction export, labelled as unverified
+    csv = client.get(f"/api/projects/{pid}/export/extraction?fmt=csv", headers=h).text
+    assert "Claude (AI, unverified; PDF)" in csv and "Random forest" in csv
+
+
+def test_api_key_settings(client, monkeypatch):
+    from dquest import ai
+    h = auth(client, "keys")
+    assert client.put("/api/ai/key", headers=h, json={"key": "sk-ant-x"}).status_code == 403  # not desktop
+    monkeypatch.setenv("DQUEST_ALLOW_KEY_UI", "1")
+    monkeypatch.setattr(ai, "check_key", lambda k: (_ for _ in ()).throw(RuntimeError("401 invalid x-api-key")))
+    bad = client.put("/api/ai/key", headers=h, json={"key": "sk-ant-bad"})
+    assert bad.status_code == 400 and "did not work" in bad.json()["detail"]
+    monkeypatch.setattr(ai, "check_key", lambda k: None)
+    ok = client.put("/api/ai/key", headers=h, json={"key": "sk-ant-api03-abcdefghijklmnop"}).json()
+    assert ok["source"] == "settings" and ok["saved_hint"].startswith("sk-ant-api") and "abcdefghijk" not in ok["saved_hint"]
+    assert ai.llm_available()
+    assert client.get("/api/ai/status", headers=h).json()["llm_available"] is True
+    client.put("/api/ai/key", headers=h, json={"key": ""})
+    assert client.get("/api/ai/key", headers=h).json()["source"] in ("", "environment")

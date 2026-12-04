@@ -505,8 +505,8 @@ async function viewSettings() {
         ${desk.share ? `<p class="small">Teammates open: ${(desk.addresses || []).map((a) => `<b>http://${a}:${desk.port}</b>`).join(" or ") || "(no network address found)"}<br>Keep DQuestReview running on this computer while they work. Windows may ask you to allow it through the firewall.</p>` : ""}
         <p class="muted small">Changes take effect the next time you start DQuestReview. Data folder: ${esc(desk.data_dir)}</p></div>` : ""}
       <div class="panel"><h2>AI assistance</h2><p class="small">Relevance ranking: <b>always on</b>. A local model retrains from your decisions.</p>
-      <p class="small">Claude (${esc(S.ai.model || "")}): ${S.ai.llm_available ? "<b>available</b>: relevance scoring with reasons and extraction suggestions." : "<b>not configured</b>: set ANTHROPIC_API_KEY before starting DQuestReview to enable it."}</p>
-      <p class="muted small">AI output is advisory only and never counts as a reviewer vote.</p></div>
+      <div id="keypanel"></div>
+      <p class="muted small">AI output is advisory only: it never counts as a reviewer vote or a saved extraction.</p></div>
       ${own ? `<div class="panel"><h2>Danger zone</h2><button class="danger" id="delp">Delete this review</button></div>` : ""}</div></div>`;
   $("#mef").onsubmit = async (e) => {
     e.preventDefault();
@@ -517,6 +517,7 @@ async function viewSettings() {
     S.user.display_name = f.display_name; localStorage.setItem("dq_user", JSON.stringify(S.user));
     toast("Account saved"); route();
   };
+  renderKeyPanel($("#keypanel"));
   $("#share") && ($("#share").onchange = async () => { await api("PUT", "/api/desktop", { share: $("#share").checked }); toast("Saved. Restart DQuestReview to apply.", 4000); viewSettings(); });
   if (!own) return;
   $("#sf").onsubmit = async (e) => {
@@ -556,4 +557,74 @@ async function renderAbstractNote(el, reload, always) {
       reload();
     } catch { $("#absgo").disabled = false; $("#absst").textContent = ""; }
   });
+}
+
+/* ------------------------------------------------------------ Claude bulk charting / extraction */
+function renderAIPanel(el, st, reload) {
+  if (!el || !st) return;
+  const charting = S.project.review_type === "scoping_review";
+  const verb = charting ? "chart" : "extract";
+  if (!st.available) {
+    el.innerHTML = `<div class="ai-box"><b>✦ Let Claude ${verb} your studies.</b> Claude reads each included paper (the PDF if uploaded, otherwise the abstract), fills in your form and quotes the sentence each value came from, so you check and save instead of typing.
+      <a href="#/p/${S.project.id}/settings">Add an Anthropic API key in Settings</a> to turn it on.</div>`;
+    return;
+  }
+  const job = st.job, left = st.included - st.done, noPdf = st.included - st.with_pdf;
+  const est = (n) => { const pdfShare = st.included ? st.with_pdf / st.included : 0; const usd = n * (pdfShare * 0.25 + (1 - pdfShare) * 0.03); return usd < 1 ? "under $1" : `about $${Math.ceil(usd)}`; };
+  if (job && job.running) {
+    el.innerHTML = `<div class="ai-box"><b>✦ Claude is ${verb}ing studies…</b> ${job.done} of ${job.total} done${job.failed.length ? ` · ${job.failed.length} failed` : ""}.
+      <div class="bar" style="margin:8px 0"><span style="width:${job.total ? (100 * job.done) / job.total : 0}%;background:var(--accent)"></span></div>
+      <span class="muted small">You can keep working; results appear as they finish. About 20–60 seconds per paper, 4 at a time.</span> <button class="small" id="aistop">Stop</button></div>`;
+    $("#aistop").onclick = async () => { await api("POST", P("/extraction/ai/cancel")); toast("Stopping after the papers in progress"); };
+    clearTimeout(S.aiPoll);
+    S.aiPoll = setTimeout(async () => {
+      if (!document.body.contains(el)) return;  // user left the page
+      const nst = await api("GET", P("/extraction/ai")).catch(() => null);
+      if (!nst) return;
+      if (nst.job && !nst.job.running && $("#xf")) {  // finished while a form is open: don't wipe it
+        toast(`Claude finished: ${nst.job.done - nst.job.failed.length} of ${nst.job.total} studies`, 5000);
+        renderAIPanel(el, nst, reload);
+        el.insertAdjacentHTML("beforeend", `<button class="small" id="aishow">Show Claude's values in the table</button>`);
+        $("#aishow").onclick = reload;
+      } else if (nst.job && !nst.job.running) { toast(`Claude finished: ${nst.job.done - nst.job.failed.length} of ${nst.job.total} studies`, 5000); reload(); }
+      else renderAIPanel(el, nst, reload);
+    }, 3000);
+    return;
+  }
+  el.innerHTML = `<div class="ai-box"><div class="row"><b>✦ Claude:</b> <span>${st.done} of ${st.included} included studies ${charting ? "charted" : "extracted"}${st.done ? " (to verify)" : ""}.</span><span class="spacer"></span>
+      ${left ? `<button class="primary" id="airun">✦ ${charting ? "Chart" : "Extract"} ${left} ${left === 1 ? "study" : "studies"} with Claude</button>` : ""}
+      ${st.done ? `<button id="airedo" title="Run again on every included study, e.g. after changing the form">Re-run all</button>` : ""}</div>
+    <p class="small" style="margin:6px 0 0">${st.with_pdf} of ${st.included} have a PDF; Claude reads the whole PDF (including tables) for those and only the abstract for the rest.
+      ${noPdf ? `Upload PDFs or use <a href="#/p/${S.project.id}/fulltext">Find open-access PDFs</a> first for better results.` : ""}
+      Estimated cost: ${est(left || st.included)} on your Anthropic account (${esc(st.model)}).</p>
+    ${job && job.stopped_reason ? `<p class="small" style="color:var(--exc)">⚠ ${esc(job.stopped_reason)}</p>` : ""}
+    ${job && job.failed.length ? `<details class="small"><summary>${job.failed.length} failed in the last run</summary><ul>${job.failed.map((f) => `<li>${esc(f.title)}: ${esc(f.error)}</li>`).join("")}</ul></details>` : ""}
+    <p class="muted small" style="margin:6px 0 0">Claude's values are suggestions: they count only after a reviewer checks and saves them. Report the use of AI-assisted ${charting ? "charting" : "extraction"} with human verification in your methods (PRISMA${charting ? "-ScR item 10" : " 2020 item 9"}).</p></div>`;
+  const go = async (redo) => {
+    const r = await api("POST", P("/extraction/ai/run"), { redo });
+    if (!r.total) { toast("Nothing to do"); return; }
+    toast(`Claude started on ${r.total} ${r.total === 1 ? "study" : "studies"}`); reload();
+  };
+  $("#airun") && ($("#airun").onclick = () => go(false));
+  $("#airedo") && ($("#airedo").onclick = () => confirm(`Run Claude again on all ${st.included} studies? This replaces Claude's earlier suggestions (not anything you saved). Estimated cost: ${est(st.included)}.`) && go(true));
+}
+
+async function renderKeyPanel(el) {
+  if (!el) return;
+  const k = await api("GET", "/api/ai/key").catch(() => null);
+  if (!k) return;
+  const status = k.source === "settings" ? `<b>on</b>, using the key saved here (${esc(k.saved_hint)})`
+    : k.source === "environment" ? "<b>on</b>, using the ANTHROPIC_API_KEY environment variable" : k.source ? "<b>on</b>" : "<b>off</b>";
+  el.innerHTML = `<p class="small">Claude (${esc(k.model)}): ${status}. It scores records with reasons while screening and ${S.project?.review_type === "scoping_review" ? "charts" : "extracts data from"} included studies.</p>
+    ${k.can_edit ? `<form id="keyf" class="row"><input name="key" type="password" autocomplete="off" placeholder="${k.source === "settings" ? "Paste a new key to replace it" : "Paste your Anthropic API key (sk-ant-…)"}" style="flex:1">
+      <button class="primary">Save key</button>${k.source === "settings" ? `<button type="button" id="keyrm" class="danger">Remove</button>` : ""}</form>
+      <p class="muted small">Get a key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> (a Claude Console account, billed by usage, separate from a claude.ai subscription). The key is checked, then stored only in DQuestReview's database on this computer.</p>`
+    : `<p class="muted small">On a shared server the administrator sets the key (ANTHROPIC_API_KEY).</p>`}`;
+  const save = async (key) => {
+    try { await api("PUT", "/api/ai/key", { key }); } catch { return; }
+    S.ai = await api("GET", "/api/ai/status").catch(() => S.ai);
+    toast(key ? "Key saved: Claude is on" : "Key removed"); renderKeyPanel(el);
+  };
+  $("#keyf") && ($("#keyf").onsubmit = (e) => { e.preventDefault(); const v = e.target.key.value.trim(); if (v) save(v); });
+  $("#keyrm") && ($("#keyrm").onclick = () => confirm("Remove the saved API key?") && save(""));
 }
