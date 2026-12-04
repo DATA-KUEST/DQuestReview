@@ -74,7 +74,7 @@ function projectTabs() {
   const m = S.project.method, scoping = S.project.review_type === "scoping_review";
   const tabs = [
     ["overview", "Overview"], ["protocol", "Protocol"], ["import", "Import"], ["duplicates", "Duplicates"],
-    ["screen", "Title/abstract"], ["fulltext", "Full text"], ["conflicts", "Conflicts"],
+    ["records", "Records"], ["screen", "Title/abstract"], ["fulltext", "Full text"], ["conflicts", "Conflicts"],
     ["rob", scoping ? "Critical appraisal" : "Risk of bias", "rob"], ["extraction", scoping ? "Data charting" : "Data extraction"],
     ["meta", "Meta-analysis", "meta"], ["grade", "GRADE", "grade"], ["map", "Evidence map", "map"],
     ["prisma", m.reporting === "PRISMA-ScR" ? "PRISMA-ScR flow" : "PRISMA flow"], ["reporting", "Reporting checklist"],
@@ -113,10 +113,11 @@ async function route() {
   $("#tabs").classList.remove("hidden");
   $("#tabs").innerHTML = projectTabs().map(([k, l]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? "active" : ""}">${l}</a>`).join("");
   app.innerHTML = `<p class="muted">Loading…</p>`;
+  app.classList.toggle("wide", tab === "records");
   const views = { overview: viewOverview, import: viewImport, duplicates: viewDuplicates, screen: () => viewScreen("ta"),
     fulltext: () => viewScreen("ft"), conflicts: viewConflicts, rob: viewRob, extraction: viewExtraction,
     prisma: viewPrisma, export: viewExport, settings: viewSettings, protocol: viewProtocol, reporting: viewReporting,
-    grade: viewGrade, meta: viewMeta, map: viewMap };
+    grade: viewGrade, meta: viewMeta, map: viewMap, records: viewRecords };
   try { await (views[tab] || viewOverview)(); } catch (e) { console.error(e); }
 }
 const isOwner = () => S.project?.my_role === "owner";
@@ -344,6 +345,7 @@ async function viewScreen(stage) {
     <button id="rerank" title="Retrain the relevance model on decisions made so far">↻ Re-rank</button>
     ${S.ai.llm_available && stage === "ta" ? `<button id="llm" title="Ask Claude to score the next 25 unscreened records against your criteria">✦ Claude score next 25</button>` : ""}
     <label class="small" style="margin:0;font-weight:400"><input type="checkbox" id="showai" ${S.showAI ? "checked" : ""}> show AI hints</label>
+    <label class="small" style="margin:0;font-weight:400" title="Hide authors and journal names to reduce bias"><input type="checkbox" id="hidemeta" ${hideMeta() ? "checked" : ""}> hide authors &amp; journals</label>
     </div><div class="bar" style="margin-top:10px"><span style="width:${pct}%;background:var(--accent)"></span></div>
     ${S.project.reviewers_effective < S.project.reviewers_required ? `<p class="small" style="margin:10px 0 0">ℹ This review is set to ${S.project.reviewers_required} independent reviewers per record, but you are the only team member, so your decision moves each record on. Add a teammate in <a href="#/p/${pid}/settings">Settings</a> and records will also need their vote.</p>` : ""}
     ${stage === "ta" ? `<div id="absnote"></div><div id="stoppanel" style="margin-top:10px"></div>` : `<div class="row" style="margin-top:10px"><button id="oapdf" title="Look up legal open-access copies via OpenAlex${" "}(and Unpaywall if you saved a contact email) and attach them">Find open-access PDFs</button><span class="muted small">for records at full-text stage without a PDF</span></div><div id="oares"></div>`}</div>`;
@@ -358,15 +360,14 @@ async function viewScreen(stage) {
     bindHistory(stage);
     return;
   }
-  const meta = `${esc(r.authors.split(";").slice(0, 6).join(";"))}${r.authors.split(";").length > 6 ? " et al." : ""}<br>
-    <i>${esc(r.journal)}</i> ${esc(r.year)} ${r.doi ? ` · <a target="_blank" rel="noopener" href="https://doi.org/${esc(r.doi)}">doi:${esc(r.doi)}</a>` : ""}
-    ${r.pmid ? ` · <a target="_blank" rel="noopener" href="https://pubmed.ncbi.nlm.nih.gov/${esc(r.pmid)}/">PMID ${esc(r.pmid)}</a>` : ""}`;
+  const meta = metaHTML(r);
   const aiBox = S.showAI && (r.ml_score != null || r.llm_score != null) ? `<div class="ai-box">
     ${r.ml_score != null ? `ML relevance <b>${Math.round(r.ml_score * 100)}</b>/100` : ""}
     ${r.llm_score != null ? ` · Claude <b>${Math.round(r.llm_score * 100)}</b>/100 suggests ${pill(r.llm_decision)} — ${esc(r.llm_reason)}` : ""}
     <span class="muted small"> (advisory only)</span></div>` : "";
   const card = `<div class="panel screen-card">
-    <div class="title">${highlight(r.title)}</div><div class="muted small">${meta}</div>
+    <div class="title">${highlight(r.title)}</div><div class="muted small" id="smeta">${meta}</div>
+    <div id="slabels" style="margin-top:8px"></div>
     ${aiBox}
     <div class="abstract" style="margin-top:12px">${highlight(r.abstract || "(no abstract available)")}</div>
     ${isSnippet(r.abstract) ? `<div class="row small" style="margin-top:8px"><span class="muted">${r.abstract ? "This looks like a shortened search-engine snippet." : "No abstract in the imported file."}</span>
@@ -393,6 +394,12 @@ async function viewScreen(stage) {
 
   app.innerHTML = toolbar + (stage === "ft" ? `<div class="split"><div>${card}</div><div>${pdfPane}</div></div>` : card) + historyPanel(hist, stage);
   bindToolbar(stage);
+  bindShowMeta($("#smeta"), r);
+  renderLabelRow($("#slabels"), r);
+  enableTermPicker($(".screen-card"), () => {
+    $(".screen-card .title").innerHTML = highlight(r.title);
+    $(".screen-card .abstract").innerHTML = highlight(r.abstract || "(no abstract available)");
+  });
   $("#fullabs") && ($("#fullabs").onclick = async () => {
     $("#fullabs").disabled = true; $("#fullabs").textContent = "Looking up…";
     const x = await api("POST", P("/abstracts/complete"), { ref_ids: [r.id] }).catch(() => null);
@@ -463,6 +470,7 @@ function bindToolbar(stage) {
   if (stage === "ta") { renderStopping($("#stoppanel")); renderAbstractNote($("#absnote"), () => viewScreen(stage)); }
   $("#oapdf") && ($("#oapdf").onclick = () => findOAPdfs($("#oapdf")));
   $("#ord").onchange = () => { S.order = $("#ord").value; localStorage.setItem("dq_order", S.order); viewScreen(stage); };
+  $("#hidemeta").onchange = () => { localStorage.setItem("dq_hidemeta", $("#hidemeta").checked ? "1" : "0"); viewScreen(stage); };
   $("#showai").onchange = () => { S.showAI = $("#showai").checked; localStorage.setItem("dq_showai", S.showAI ? "1" : "0"); viewScreen(stage); };
   $("#rerank").onclick = async () => {
     const r = await api("POST", P("/rank/ml"));

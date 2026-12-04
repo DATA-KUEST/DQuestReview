@@ -83,3 +83,45 @@ mark.he { background: var(--hl-exc); color: inherit; border-radius: 3px; padding
 .evidence { font-size: .8em; color: var(--muted); font-style: italic; margin-top: 2px; }
 .hint { font-size: .8em; color: var(--muted); font-weight: 400; }
 .prisma-wrap svg { max-width: 100%; height: auto; background: #fff; border-radius: 8px; }
+
+/* Records view: filters | list | detail */
+main.wide { max-width: none; }
+.rv { display: grid; grid-template-columns: 250px minmax(320px, 1fr) minmax(380px, 1.3fr); gap: 14px; align-items: start; }
+.rv > .panel { margin-bottom: 0; min-width: 0; }
+.rv-side, .rv-detail { position: sticky; top: 58px; max-height: calc(100vh - 72px); overflow: auto; }
+.rv-side { padding: 12px 12px; }
+.rv-side details { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 8px; }
+.rv-side summary { font-weight: 600; font-size: .88rem; cursor: pointer; margin-bottom: 4px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 6px; }
+.seg button { flex: 1; border: 0; border-radius: 0; padding: 6px 4px; font-size: .85rem; }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.fct { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; color: var(--ink); text-decoration: none; font-size: .87rem; flex: 1; min-width: 0; }
+.fct > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fct:hover { background: var(--bg); }
+.fct.on { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--bg); font-weight: 600; }
+.fct .n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9em; }
+.fctrow { display: flex; align-items: center; gap: 2px; }
+.fctrow .x { padding: 0 6px; font-size: .85rem; line-height: 1.4; border-color: transparent; background: none; color: var(--muted); }
+.fctrow .x:hover { color: var(--ink); border-color: var(--line); }
+.rv-rows { max-height: calc(100vh - 250px); overflow: auto; margin-top: 8px; border-top: 1px solid var(--line); }
+.rv-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; padding: 8px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.rv-row:hover { background: var(--bg); }
+.rv-row.cur { background: var(--bg); box-shadow: inset 3px 0 var(--accent); }
+.rv-row .t { font-weight: 550; font-size: .92rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rv-row input[type=checkbox] { margin-top: 3px; }
+.rv-detail .abstract { white-space: pre-wrap; line-height: 1.6; }
+.decide button.chosen { box-shadow: 0 0 0 2px currentColor; }
+.bulkbar { background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+.lbl { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; font-size: .78rem; white-space: nowrap; background: var(--panel); color: var(--ink); font-weight: 500; }
+.lbl::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.lblmenu { position: relative; display: inline-block; }
+.lblmenu > summary { list-style: none; padding: 1px 10px; font-size: .82rem; }
+.lblmenu > summary::-webkit-details-marker { display: none; }
+.lblmenu .menu { position: absolute; z-index: 20; left: 0; top: calc(100% + 4px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 240px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.lblmenu .menu label { display: flex; gap: 6px; align-items: center; font-weight: 400; margin: 3px 0; cursor: pointer; }
+#termpop { position: absolute; z-index: 50; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+@media (max-width: 1100px) {
+  .rv { grid-template-columns: minmax(0, 1fr); }
+  .rv-side, .rv-detail { position: static; max-height: none; }
+  .rv-rows { max-height: 55vh; }
+}

@@ -177,6 +177,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS labels (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#2f5fd0',
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS ref_labels (
+    ref_id INTEGER NOT NULL REFERENCES refs(id) ON DELETE CASCADE,
+    label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ref_id, label_id)
+);
 CREATE TABLE IF NOT EXISTS ai_extractions (
     ref_id INTEGER PRIMARY KEY REFERENCES refs(id) ON DELETE CASCADE,
     project_id INTEGER NOT NULL,

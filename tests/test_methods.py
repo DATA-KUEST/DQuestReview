@@ -325,3 +325,73 @@ def test_api_key_settings(client, monkeypatch):
     assert client.get("/api/ai/status", headers=h).json()["llm_available"] is True
     client.put("/api/ai/key", headers=h, json={"key": ""})
     assert client.get("/api/ai/key", headers=h).json()["source"] in ("", "environment")
+
+
+def test_labels_facets_bulk_and_terms(client):
+    h = auth(client, "lab")
+    pid = client.post("/api/projects", headers=h, json={"name": "Lab", "reviewers_required": 1}).json()["id"]
+    upload(client, h, pid, "a.ris", RIS, "DB")
+    refs = client.get(f"/api/projects/{pid}/refs", headers=h).json()["items"]
+    a, b = refs[0]["id"], refs[1]["id"]
+    # labels: create, duplicate rejected, apply, filter, facet counts
+    bg = client.post(f"/api/projects/{pid}/labels", headers=h, json={"name": "Background"}).json()
+    assert client.post(f"/api/projects/{pid}/labels", headers=h, json={"name": "background"}).status_code == 409
+    chk = client.post(f"/api/projects/{pid}/labels", headers=h, json={"name": "Check later"}).json()
+    assert bg["color"] != chk["color"]
+    assert client.put(f"/api/projects/{pid}/refs/{a}/labels", headers=h, json={"add": [bg["id"], chk["id"]]}).json()["labels"]
+    r = client.get(f"/api/projects/{pid}/refs?label={bg['id']}&facets=1&ids=1", headers=h).json()
+    assert r["total"] == 1 and r["ids"] == [a] and r["items"][0]["labels"] == sorted([bg["id"], chk["id"]])
+    assert r["facets"]["label"][str(bg["id"])] == 1 and r["facets"]["label"]["none"] == 1  # other filters only
+    assert client.get(f"/api/projects/{pid}/refs?label=none", headers=h).json()["ids" if False else "total"] == 1
+    # bulk: label many, then my own exclude vote for many
+    assert client.post(f"/api/projects/{pid}/refs/bulk", headers=h, json={"ref_ids": [a, b], "action": "label_add", "label_id": chk["id"]}).json()["updated"] == 2
+    assert client.get(f"/api/projects/{pid}/labels", headers=h).json()[0]["n"] in (1, 2)
+    client.post(f"/api/projects/{pid}/refs/bulk", headers=h, json={"ref_ids": [b], "action": "vote", "decision": "exclude", "reason": "Wrong population"})
+    f = client.get(f"/api/projects/{pid}/refs?facets=1&mine=undecided", headers=h).json()
+    assert f["total"] == 1 and f["facets"]["mine"] == {"undecided": 1, "exclude": 1}
+    assert client.get(f"/api/projects/{pid}/refs?ta=exclude", headers=h).json()["total"] == 1
+    bad = client.post(f"/api/projects/{pid}/refs/bulk", headers=h, json={"ref_ids": [a], "action": "vote", "stage": "ft", "decision": "include"})
+    assert bad.status_code == 400  # not through title/abstract yet
+    # year / keyword / abstract facets exist
+    assert f["facets"]["year"] and "has_abstract" in f["facets"]
+    # labels appear in the screening export
+    assert "Check later" in client.get(f"/api/projects/{pid}/export/screening?fmt=csv", headers=h).text
+    # select-to-highlight adds a term once
+    client.post(f"/api/projects/{pid}/highlight", headers=h, json={"term": " machine  learning ", "kind": "include"})
+    out = client.post(f"/api/projects/{pid}/highlight", headers=h, json={"term": "Machine learning", "kind": "include"}).json()
+    assert out["highlight_include"].lower().count("machine learning") == 1
+    # deleting a label removes it from records
+    client.delete(f"/api/projects/{pid}/labels/{chk['id']}", headers=h)
+    assert chk["id"] not in client.get(f"/api/projects/{pid}/refs/{a}", headers=h).json()["labels"]
+
+
+def test_term_facets_filter_and_suggestions(client):
+    h = auth(client, "terms")
+    pid = client.post("/api/projects", headers=h, json={"name": "Terms", "reviewers_required": 1}).json()["id"]
+    recs = []
+    for i in range(8):
+        ml = i < 4
+        recs.append(f"TY  - JOUR\nTI  - {'Machine learning' if ml else 'Logistic regression'} model study {i}\n"
+                    f"AB  - We used {'random forest classifiers and deep learning' if ml else 'conventional regression analysis'} on cohort {i}.\n"
+                    f"PY  - 2020\nER  - \n")
+    upload(client, h, pid, "t.ris", "\n".join(recs), "DB")
+    items = client.get(f"/api/projects/{pid}/refs?sort=id", headers=h).json()["items"]
+    client.patch(f"/api/projects/{pid}", headers=h, json={"highlight_include": "machine learn*, random forest", "highlight_exclude": "regression"})
+    f = client.get(f"/api/projects/{pid}/refs?facets=1", headers=h).json()["facets"]
+    assert dict(map(tuple, f["terms_include"])) == {"machine learn*": 4, "random forest": 4}
+    assert dict(map(tuple, f["terms_exclude"])) == {"regression": 4}
+    assert client.get(f"/api/projects/{pid}/refs?term=machine learn*", headers=h).json()["total"] == 4
+    # suggestions: frequent phrases before enough votes, discriminative ones after
+    assert client.get(f"/api/projects/{pid}/terms/suggest", headers=h).json()["mode"] == "frequent"
+    for r in items:
+        d = "include" if "Machine" in r["title"] else "exclude"
+        client.post(f"/api/projects/{pid}/refs/{r['id']}/vote", headers=h, json={"stage": "ta", "decision": d})
+    s = client.get(f"/api/projects/{pid}/terms/suggest", headers=h).json()
+    assert s["mode"] == "votes"
+    inc = [t for t, *_ in s["include"]]
+    exc = [t for t, *_ in s["exclude"]]
+    assert any("deep" in t or "classifiers" in t for t in inc) and any("conventional" in t for t in exc)
+    assert "random forest" not in inc  # already a highlight term
+    # removing a term
+    out = client.post(f"/api/projects/{pid}/highlight", headers=h, json={"term": "Random Forest", "kind": "include", "remove": True}).json()
+    assert out["highlight_include"] == "machine learn*"

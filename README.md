@@ -22,6 +22,13 @@ Each review type gets its own question framework, reporting guideline, flow-diag
 - Remove duplicates automatically by DOI/PMID and fuzzy title matching, with a side-by-side review of uncertain pairs.
 
 **Screening**
+- **Records view:** a filter sidebar, a record list and a detail pane side by side.
+  - Filter by your own decision, record status, label, highlight term (with match counts), year, journal, keyword, abstract or PDF.
+  - Decide with I/M/E, move with J/K, and go to the next record automatically.
+  - Tick records to include, exclude or label many at once. Bulk decisions count only as your own votes.
+- **Labels** to organise records (for example "background" or "check with team"). They are separate from screening decisions.
+- **Highlight terms:** select text in a record to add it as an inclusion or exclusion term. *Suggest terms* lists words that separate the records you included from those you excluded.
+- **Hide authors and journals** while screening, to reduce bias.
 - Fast title/abstract screening with keyboard shortcuts, highlighted terms and exclusion reasons.
 - Blind dual (or triple) screening, with conflict resolution by the review owner.
 - AI relevance ranking from a local model that retrains on your decisions. Claude relevance scores with reasons are optional and need an API key. AI output is advisory and never counts as a vote.

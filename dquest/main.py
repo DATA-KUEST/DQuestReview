@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import random
 import secrets
 from collections import Counter, defaultdict
@@ -181,6 +182,8 @@ def visible_votes(p: dict, user: dict, votes: list) -> list:
 
 def public_ref(r: dict, p: dict, user: dict) -> dict:
     d = {k: v for k, v in r.items() if not k.startswith("_")}
+    if "labels" not in d and "id" in d:
+        d["labels"] = [x["label_id"] for x in db.rows("SELECT label_id FROM ref_labels WHERE ref_id=?", (d["id"],))]
     if "_votes" in r:
         d["votes"] = {s: [{"user": v["display_name"], "user_id": v["user_id"], "decision": v["decision"],
                            "reason": v["reason"], "note": v["note"]} for v in visible_votes(p, user, r["_votes"][s])]
@@ -368,28 +371,112 @@ def delete_import(pid: int, iid: int, user=Depends(current_user)):
 
 
 # ======================================================================= records
+def ref_labels(pid: int) -> dict:
+    """ref_id -> [label_id, ...] for the project."""
+    out = defaultdict(list)
+    for r in db.rows("SELECT rl.ref_id, rl.label_id FROM ref_labels rl JOIN labels l ON l.id=rl.label_id "
+                     "WHERE l.project_id=? ORDER BY l.name", (pid,)):
+        out[r["ref_id"]].append(r["label_id"])
+    return out
+
+
+def _split_kw(s):
+    return [k.strip() for k in re.split(r"[;,]", s or "") if k.strip()]
+
+
+def _my_decision(r, uid, stage="ta"):
+    v = next((v for v in r["_votes"][stage] if v["user_id"] == uid), None)
+    return v["decision"] if v else "undecided"
+
+
+def split_terms(s):
+    return [t.strip() for t in re.split(r"[,;\n]", s or "") if t.strip()]
+
+
+def term_regex(s):
+    """Same matching rule as the screening highlighter: word start, `*` wildcard, case-insensitive."""
+    terms = split_terms(s)
+    if not terms:
+        return None
+    parts = [re.escape(t).replace(r"\*", r"\w*") for t in terms]
+    return re.compile(r"\b(" + "|".join(parts) + ")", re.I)
+
+
+def _ref_text(r):
+    return f"{r['title']} {r['abstract'] or ''} {r['keywords'] or ''}"
+
+
 @app.get("/api/projects/{pid}/refs")
-def list_refs(pid: int, q: str = "", ta: str = "", ft: str = "", included: bool = False,
-              duplicates: bool = False, sort: str = "id", limit: int = 100, offset: int = 0, user=Depends(current_user)):
+def list_refs(pid: int, q: str = "", ta: str = "", ft: str = "", included: bool = False, duplicates: bool = False,
+              sort: str = "id", limit: int = 100, offset: int = 0, label: str = "", mine: str = "", mine_stage: str = "ta",
+              year_from: str = "", year_to: str = "", journal: str = "", keyword: str = "", has_abstract: str = "",
+              has_pdf: str = "", term: str = "", facets: bool = False, ids: bool = False, user=Depends(current_user)):
+    """Records with filters. `facets=1` adds counts for the filter sidebar (computed on the other active filters);
+    `ids=1` adds the ordered ids of every match, for previous/next navigation in list screening."""
     p = membership(pid, user)
     if duplicates:
         rs = db.rows(f"SELECT {LIGHT_COLS} FROM refs WHERE project_id=? AND duplicate_of IS NOT NULL ORDER BY id", (pid,))
         return {"total": len(rs), "items": rs[offset: offset + limit]}
     state = project_state(p)
-    items = list(state.values())
-    if q:
-        ql = q.lower()
-        items = [r for r in items if ql in (r["title"] + " " + r["abstract"] + " " + r["authors"] + " " + r["doi"]).lower()]
-    if ta:
-        items = [r for r in items if r["ta_status"] == ta]
-    if ft:
-        items = [r for r in items if r["ft_status"] == ft]
-    if included:
-        items = [r for r in items if r["ft_status"] == "include"]
+    labs = ref_labels(pid)
+    for r in state.values():
+        r["labels"] = labs.get(r["id"], [])
+    uid = user["id"]
+    ql = q.lower().strip()
+    jl, kl = journal.lower().strip(), keyword.lower().strip()
+    term_re = term_regex(term)
+
+    def year(r):
+        m = re.search(r"\d{4}", r["year"] or "")
+        return int(m.group()) if m else None
+    checks = {
+        "q": lambda r: not ql or ql in (r["title"] + " " + r["abstract"] + " " + r["authors"] + " " + r["doi"] + " " + (r["keywords"] or "")).lower(),
+        "ta": lambda r: not ta or r["ta_status"] == ta,
+        "ft": lambda r: not ft or r["ft_status"] == ft,
+        "included": lambda r: not included or r["ft_status"] == "include",
+        "label": lambda r: not label or (not r["labels"] if label == "none" else int(label) in r["labels"]),
+        "mine": lambda r: not mine or ((mine_stage == "ta" or r["ta_status"] == "include") and _my_decision(r, uid, mine_stage) == mine),
+        "year": lambda r: (not year_from and not year_to) or (year(r) is not None and (not year_from or year(r) >= int(year_from))
+                                                            and (not year_to or year(r) <= int(year_to))),
+        "journal": lambda r: not jl or (r["journal"] or "").strip().lower() == jl,
+        "keyword": lambda r: not kl or kl in [k.lower() for k in _split_kw(r["keywords"])],
+        "has_abstract": lambda r: not has_abstract or bool((r["abstract"] or "").strip()) == (has_abstract == "1"),
+        "has_pdf": lambda r: not has_pdf or bool(r["pdf_name"]) == (has_pdf == "1"),
+        "term": lambda r: not term_re or bool(term_re.search(_ref_text(r))),
+    }
+    allr = list(state.values())
+    items = [r for r in allr if all(c(r) for c in checks.values())]
     keyf = {"ml": lambda r: -(r["ml_score"] or -1), "llm": lambda r: -(r["llm_score"] or -1),
             "year": lambda r: r["year"] or "", "title": lambda r: r["title"].lower()}.get(sort, lambda r: r["id"])
     items.sort(key=keyf)
-    return {"total": len(items), "items": [public_ref(r, p, user) for r in items[offset: offset + limit]]}
+    out = {"total": len(items), "items": [public_ref(r, p, user) for r in items[offset: offset + limit]]}
+    if ids:
+        out["ids"] = [r["id"] for r in items]
+    if facets:
+        def without(name):  # records matching every filter except `name`, so a facet shows its alternatives
+            return [r for r in allr if all(c(r) for k, c in checks.items() if k != name)]
+        f = {}
+        f["mine"] = Counter(_my_decision(r, uid, mine_stage) for r in without("mine")
+                            if mine_stage == "ta" or r["ta_status"] == "include")
+        f["ta"] = Counter(r["ta_status"] for r in without("ta"))
+        f["ft"] = Counter(r["ft_status"] for r in without("ft") if r["ft_status"])
+        lc = Counter()
+        for r in without("label"):
+            lc.update(r["labels"] or ["none"])
+        f["label"] = {str(k): v for k, v in lc.items()}
+        f["year"] = Counter(str(year(r)) for r in without("year") if year(r))
+        f["journal"] = Counter((r["journal"] or "").strip() for r in without("journal") if (r["journal"] or "").strip()).most_common(25)
+        kc = Counter()
+        for r in without("keyword"):
+            kc.update({k.lower(): 1 for k in _split_kw(r["keywords"])})
+        f["keyword"] = kc.most_common(40)
+        f["has_abstract"] = Counter("1" if (r["abstract"] or "").strip() else "0" for r in without("has_abstract"))
+        f["has_pdf"] = Counter("1" if r["pdf_name"] else "0" for r in without("has_pdf"))
+        pool = [_ref_text(r) for r in without("term")]
+        for kind, src in (("terms_include", p.get("highlight_include")), ("terms_exclude", p.get("highlight_exclude"))):
+            f[kind] = [(t, sum(1 for x in pool if rx.search(x))) for t in split_terms(src) for rx in [term_regex(t)]]
+        out["facets"] = {k: (dict(v) if isinstance(v, Counter) else v) for k, v in f.items()}
+    return out
 
 
 @app.get("/api/projects/{pid}/refs/{rid}")
@@ -1038,7 +1125,9 @@ def _screening_rows(p, user):
     members = {m["id"]: m["display_name"] for m in db.rows(
         "SELECT u.id, u.display_name FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=?", (p["id"],))}
     header = ["id", "study", "title", "authors", "year", "journal", "doi", "pmid", "ta_status", "ft_status",
-              "ft_exclusion_reason", "ml_score", "ai_score", "ai_suggestion", "ai_reason"]
+              "ft_exclusion_reason", "ml_score", "ai_score", "ai_suggestion", "ai_reason", "labels"]
+    lab_names = {l["id"]: l["name"] for l in db.rows("SELECT id, name FROM labels WHERE project_id=?", (p["id"],))}
+    labs = ref_labels(p["id"])
     for uid, name in members.items():
         header += [f"TA: {name}", f"FT: {name}", f"FT reason: {name}"]
     out = [header]
@@ -1046,7 +1135,8 @@ def _screening_rows(p, user):
         row = [r["id"], study_label(r), r["title"], r["authors"], r["year"], r["journal"], r["doi"], r["pmid"],
                r["ta_status"], r["ft_status"] or "", ft_exclusion_reason(r) if r["ft_status"] == "exclude" else "",
                round(r["ml_score"], 4) if r["ml_score"] is not None else "",
-               round(r["llm_score"] * 100) if r["llm_score"] is not None else "", r["llm_decision"] or "", r["llm_reason"] or ""]
+               round(r["llm_score"] * 100) if r["llm_score"] is not None else "", r["llm_decision"] or "", r["llm_reason"] or "",
+               "; ".join(lab_names[i] for i in labs.get(r["id"], []) if i in lab_names)]
         for uid in members:
             ta = next((v for v in r["_votes"]["ta"] if v["user_id"] == uid), None)
             ftv = next((v for v in r["_votes"]["ft"] if v["user_id"] == uid), None)

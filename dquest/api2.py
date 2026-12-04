@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import re
 import secrets
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -814,3 +815,201 @@ def ai_key_save(body: KeyIn, request: Request, user=Depends(cu)):
             raise HTTPException(400, f"That key did not work: {type(e).__name__}: {str(e)[:200]}")
     db.set_setting("anthropic_api_key", key)
     return ai_key_status(request, user)
+
+
+# ======================================================================= labels and bulk actions
+LABEL_COLORS = ["#2f5fd0", "#1f8a5b", "#b7791f", "#c53030", "#6b46c1", "#0f7d8c", "#b83280", "#4a5568"]
+
+
+class LabelIn(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+
+
+@router.get("/api/projects/{pid}/labels")
+def labels_list(pid: int, user=Depends(cu)):
+    M.membership(pid, user)
+    return db.rows("SELECT l.id, l.name, l.color, (SELECT COUNT(*) FROM ref_labels rl JOIN refs r ON r.id=rl.ref_id "
+                   "WHERE rl.label_id=l.id AND r.duplicate_of IS NULL) AS n FROM labels l WHERE project_id=? ORDER BY name", (pid,))
+
+
+@router.post("/api/projects/{pid}/labels")
+def labels_create(pid: int, body: LabelIn, user=Depends(cu)):
+    M.membership(pid, user)  # any team member can create labels (they organise work, they are not decisions)
+    name = (body.name or "").strip()[:60]
+    if not name:
+        raise HTTPException(400, "Label name required")
+    if db.row("SELECT id FROM labels WHERE project_id=? AND lower(name)=lower(?)", (pid, name)):
+        raise HTTPException(409, "A label with that name already exists")
+    n = db.row("SELECT COUNT(*) AS n FROM labels WHERE project_id=?", (pid,))["n"]
+    color = body.color if body.color and re.fullmatch(r"#[0-9a-fA-F]{6}", body.color) else LABEL_COLORS[n % len(LABEL_COLORS)]
+    cur = db.execute("INSERT INTO labels(project_id, name, color) VALUES (?,?,?)", (pid, name, color))
+    return {"id": cur.lastrowid, "name": name, "color": color}
+
+
+@router.patch("/api/projects/{pid}/labels/{lid}")
+def labels_update(pid: int, lid: int, body: LabelIn, user=Depends(cu)):
+    M.require_owner(M.membership(pid, user))
+    if body.name and body.name.strip():
+        db.execute("UPDATE labels SET name=? WHERE id=? AND project_id=?", (body.name.strip()[:60], lid, pid))
+    if body.color and re.fullmatch(r"#[0-9a-fA-F]{6}", body.color):
+        db.execute("UPDATE labels SET color=? WHERE id=? AND project_id=?", (body.color, lid, pid))
+    return {"ok": True}
+
+
+@router.delete("/api/projects/{pid}/labels/{lid}")
+def labels_delete(pid: int, lid: int, user=Depends(cu)):
+    M.require_owner(M.membership(pid, user))
+    db.execute("DELETE FROM ref_labels WHERE label_id IN (SELECT id FROM labels WHERE id=? AND project_id=?)", (lid, pid))
+    db.execute("DELETE FROM labels WHERE id=? AND project_id=?", (lid, pid))
+    return {"ok": True}
+
+
+class RefLabelsIn(BaseModel):
+    add: list = []
+    remove: list = []
+
+
+def _check_label_ids(pid, ids):
+    ok = {r["id"] for r in db.rows("SELECT id FROM labels WHERE project_id=?", (pid,))}
+    ids = [int(i) for i in ids]
+    if not set(ids) <= ok:
+        raise HTTPException(400, "Unknown label")
+    return ids
+
+
+@router.put("/api/projects/{pid}/refs/{rid}/labels")
+def ref_labels_set(pid: int, rid: int, body: RefLabelsIn, user=Depends(cu)):
+    M.membership(pid, user)
+    if not db.row("SELECT id FROM refs WHERE id=? AND project_id=?", (rid, pid)):
+        raise HTTPException(404, "Record not found")
+    for lid in _check_label_ids(pid, body.add):
+        db.execute("INSERT OR IGNORE INTO ref_labels(ref_id, label_id, user_id) VALUES (?,?,?)", (rid, lid, user["id"]))
+    for lid in _check_label_ids(pid, body.remove):
+        db.execute("DELETE FROM ref_labels WHERE ref_id=? AND label_id=?", (rid, lid))
+    return {"labels": [r["label_id"] for r in db.rows("SELECT label_id FROM ref_labels WHERE ref_id=?", (rid,))]}
+
+
+class BulkIn(BaseModel):
+    ref_ids: list
+    action: str                 # label_add | label_remove | vote
+    label_id: Optional[int] = None
+    decision: Optional[str] = None
+    reason: str = ""
+    stage: str = "ta"
+
+
+@router.post("/api/projects/{pid}/refs/bulk")
+def refs_bulk(pid: int, body: BulkIn, user=Depends(cu)):
+    """Apply a label, or the current reviewer's own decision, to many records at once. Bulk decisions are
+    ordinary votes by this reviewer: other reviewers still screen the records independently."""
+    p = M.membership(pid, user)
+    valid = {r["id"] for r in db.rows("SELECT id FROM refs WHERE project_id=? AND duplicate_of IS NULL", (pid,))}
+    ids = [int(i) for i in body.ref_ids if int(i) in valid]
+    if len(ids) > 5000:
+        raise HTTPException(400, "At most 5,000 records at a time")
+    conn = db.get_conn()
+    if body.action in ("label_add", "label_remove"):
+        (lid,) = _check_label_ids(pid, [body.label_id])
+        if body.action == "label_add":
+            conn.executemany("INSERT OR IGNORE INTO ref_labels(ref_id, label_id, user_id) VALUES (?,?,?)", [(i, lid, user["id"]) for i in ids])
+        else:
+            conn.executemany("DELETE FROM ref_labels WHERE ref_id=? AND label_id=?", [(i, lid) for i in ids])
+    elif body.action == "vote":
+        if body.stage not in ("ta", "ft") or body.decision not in ("include", "exclude", "maybe"):
+            raise HTTPException(400, "Invalid stage or decision")
+        if body.stage == "ft":
+            state = M.project_state(p)
+            if any(state.get(i, {}).get("ta_status") != "include" for i in ids):
+                raise HTTPException(400, "Some records have not passed title/abstract screening")
+            if body.decision == "exclude" and not body.reason.strip():
+                raise HTTPException(400, "Full-text exclusions need a reason (used in the flow diagram)")
+        conn.executemany("INSERT INTO votes(ref_id, user_id, stage, decision, reason, note) VALUES (?,?,?,?,?,'') "
+                         "ON CONFLICT(ref_id, user_id, stage) DO UPDATE SET decision=excluded.decision, reason=excluded.reason, "
+                         "created_at=CURRENT_TIMESTAMP",
+                         [(i, user["id"], body.stage, body.decision, body.reason.strip()) for i in ids])
+    else:
+        raise HTTPException(400, "Unknown action")
+    conn.commit()
+    return {"updated": len(ids)}
+
+
+class TermIn(BaseModel):
+    term: str
+    kind: str = "include"   # include | exclude
+    remove: bool = False
+
+
+@router.post("/api/projects/{pid}/highlight")
+def add_highlight_term(pid: int, body: TermIn, user=Depends(cu)):
+    """Add a word or phrase selected while screening to the project's highlight terms."""
+    p = M.membership(pid, user)
+    M.require_owner(p)
+    term = re.sub(r"\s+", " ", body.term).strip().strip(",;")[:80]
+    if not term or body.kind not in ("include", "exclude"):
+        raise HTTPException(400, "Select a word or phrase")
+    col = "highlight_include" if body.kind == "include" else "highlight_exclude"
+    cur = M.split_terms(p[col])
+    if body.remove:
+        cur = [t for t in cur if t.lower() != term.lower()]
+    elif term.lower() not in [t.lower() for t in cur]:
+        cur.append(term)
+    db.execute(f"UPDATE projects SET {col}=? WHERE id=?", (", ".join(cur), pid))
+    return {col: ", ".join(cur)}
+
+
+@router.get("/api/projects/{pid}/terms/suggest")
+def suggest_terms(pid: int, n: int = 12, user=Depends(cu)):
+    """Words and two-word phrases that separate records voted include from records voted exclude
+    (smoothed log-odds ratio, at least 3 records). Before enough votes exist, returns frequent phrases."""
+    import numpy as np
+    from sklearn.feature_extraction.text import CountVectorizer
+    p = M.membership(pid, user)
+    state = M.project_state(p)
+    docs, cls = [], []
+    for r in state.values():
+        votes = [v["decision"] for v in r["_votes"]["ta"]]
+        if r["ta_status"] in ("include", "exclude"):
+            c = r["ta_status"]
+        elif votes and all(v == "exclude" for v in votes):
+            c = "exclude"
+        elif "include" in votes:
+            c = "include"
+        else:
+            c = None
+        docs.append(f"{r['title']}. {r['abstract'] or ''}")
+        cls.append(c)
+    if len(docs) < 3:
+        return {"mode": "none", "include": [], "exclude": []}
+    have = {"include": [i for i, c in enumerate(cls) if c == "include"], "exclude": [i for i, c in enumerate(cls) if c == "exclude"]}
+    existing = {t.lower() for t in M.split_terms(p["highlight_include"]) + M.split_terms(p["highlight_exclude"])}
+    vec = CountVectorizer(ngram_range=(1, 2), stop_words="english", min_df=3, binary=True,
+                          token_pattern=r"(?u)\b[a-zA-Z][a-zA-Z-]{2,}\b")
+    try:
+        X = vec.fit_transform(docs).tocsc()
+    except ValueError:
+        return {"mode": "none", "include": [], "exclude": []}
+    vocab = vec.get_feature_names_out()
+    df = np.asarray(X.sum(axis=0)).ravel()
+    if len(have["include"]) < 3 or len(have["exclude"]) < 3:
+        order = np.argsort(-df)
+        common = [(vocab[j], int(df[j])) for j in order if vocab[j] not in existing and df[j] <= 0.6 * len(docs)][:n * 2]
+        return {"mode": "frequent", "include": common, "exclude": [],
+                "note": "Vote on at least 3 includes and 3 excludes to get terms that separate them."}
+    a = np.asarray(X[have["include"]].sum(axis=0)).ravel()
+    b = np.asarray(X[have["exclude"]].sum(axis=0)).ravel()
+    A, B = len(have["include"]), len(have["exclude"])
+    lo = np.log((a + 0.5) / (A - a + 0.5)) - np.log((b + 0.5) / (B - b + 0.5))
+    se = np.sqrt(1 / (a + 0.5) + 1 / (A - a + 0.5) + 1 / (b + 0.5) + 1 / (B - b + 0.5))
+    z = lo / se
+    def pick(sign):
+        order = np.argsort(-sign * z)
+        out = []
+        for j in order:
+            if sign * z[j] < 1.5 or len(out) >= n:
+                break
+            if vocab[j] in existing:
+                continue
+            out.append((vocab[j], int(a[j]), int(b[j])))
+        return out
+    return {"mode": "votes", "include": pick(1), "exclude": pick(-1), "n_include": A, "n_exclude": B}
