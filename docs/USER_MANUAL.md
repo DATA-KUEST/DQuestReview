@@ -2,6 +2,8 @@
 
 Version 1.0 · for the Windows desktop app (the same steps apply when DQuestReview runs on a shared server)
 
+Screenshots show example reviews with made-up records, created only to illustrate the software.
+
 This manual explains every screen and every button in DQuestReview, step by step, in the order you will meet them during a review.
 You do not need to read it all at once: use the contents to jump to the stage you are working on.
 
@@ -231,6 +233,8 @@ You can change the review type later on the **Protocol** tab. Existing data is k
 5. Click **Create**.
 6. DQuestReview opens the new review on the **Protocol** tab.
 
+![Figure 1. The home page: Your reviews (left) and New review with the review-type summary (right).](images/01_home.png)
+
 To open an existing review later, click its row in **Your reviews**. Each row shows the type, reporting guideline, number of records and your role.
 
 ---
@@ -253,6 +257,8 @@ The left panel, **Review protocol**, holds your plan. The right panel, **Methods
 6. **Inclusion criteria**: one per line. These are used by the relevance ranking and by Claude, so be specific.
 7. **Exclusion criteria**: one per line. For example: "Studies using only conventional statistical models (e.g. logistic regression) without a machine learning comparison."
 8. Click **Save protocol**.
+
+![Figure 2. The Protocol tab: the PCC framework fields on the left and the methods that will be applied on the right.](images/02_protocol.png)
 
 ### 7.2 Reading the methods panel
 
@@ -293,6 +299,8 @@ Do this before you start screening. It is the last tab in the row.
 
 You can also add highlight terms while screening by selecting text. See [12.6](#126-adding-highlight-terms-by-selecting-text-owner-only).
 
+![Figure 3. Settings: the Screening panel (left) and the Team, Share on your network and AI assistance panels (right).](images/03_settings.png)
+
 ### 8.2 Your account
 
 1. **Display name**: how your name appears to teammates.
@@ -327,6 +335,8 @@ Labels organise records. Examples: "background", "check with team", "ML methods"
 - To change its colour (owner only), click the colour square.
 - To delete it (owner only), click **Delete**. It is removed from every record.
 
+![Figure 4. Settings → Labels: the label manager.](images/04_settings_ai_labels.png)
+
 ### 8.7 Danger zone (owner only)
 
 **Delete this review** permanently deletes the review with its records, votes, appraisals and extractions. You are asked to confirm. This cannot be undone, so back up first.
@@ -352,6 +362,8 @@ The **Search a database** panel:
 7. Click **Import results**. Large searches take about a minute.
 
 The exact query and the date are saved with the import, for your search-strategy reporting (PRISMA item 7).
+
+![Figure 5. The Import tab: Search a database and Import a file (left), the list of imported searches and the abstract check (right).](images/05_import.png)
 
 ### 9.2 Importing a file from another database
 
@@ -412,6 +424,8 @@ The same article often comes from several databases. Remove duplicates **before*
 Merging keeps the chosen record, fills its empty fields from the duplicate (for example a missing abstract or DOI) and carries over any votes. The merged record is counted as a "duplicate removed" in PRISMA.
 
 If more than 100 pairs exist, the first 100 are shown. Resolve them to see more.
+
+![Figure 6. The Duplicates tab: candidate pairs shown side by side, with Keep left, Keep right and Not duplicates.](images/10_duplicates.png)
 
 ---
 
@@ -487,6 +501,8 @@ Under the toolbar you may see:
 6. **Fetch full abstract**: appears when the abstract is missing or looks like a shortened snippet. Click it to look the record up in PubMed and OpenAlex.
 7. **Keywords**, if the record has them.
 
+![Figure 7. The Title/abstract tab: toolbar, stopping panel (collapsed), record card with highlighted terms, decision buttons and recent decisions.](images/06_screening.png)
+
 ### 12.4 Making a decision
 
 1. Optional: choose an **Exclusion reason** from the list, or press a number key **1–9**. At title/abstract the reason is optional, but recording it helps later.
@@ -510,6 +526,8 @@ Below the card, **Your recent decisions** lists your last 15 votes. Click **Chan
 2. A small box appears: **Highlight "…" as include term / exclude term**.
 3. Click one. The term is added to the review's highlight list, and the text is re-coloured immediately for everyone.
 
+![Figure 8. Selecting text in the abstract offers to add it as an inclusion or exclusion highlight term.](images/07_select_term.png)
+
 ### 12.7 When the queue is empty
 
 "Nothing left for you here 🎉" means you have voted on every eligible record. Other reviewers may still be working. Check **Conflicts**. If you skipped records, a button offers to show them again.
@@ -519,6 +537,8 @@ Below the card, **Your recent decisions** lists your last 15 votes. Click **Chan
 ## 13. Records tab: list screening with filters, labels and bulk actions
 
 The Records tab shows **all** records as a list with filters, so you can screen, find, label and act on many records at once. It has three panels: **filters** (left), **record list** (middle) and **record detail** (right). On a narrow screen they stack vertically.
+
+![Figure 9. The Records tab: filters (left), record list (middle) and record detail (right).](images/09_records.png)
 
 ### 13.1 Choosing the stage
 
@@ -581,6 +601,8 @@ Use this for clear-cut groups. For example, after filtering by the exclusion ter
 4. To label: choose a label in **Label…** and click **Add label** or **Remove label**.
 5. **Clear selection** unticks everything.
 
+![Figure 10. Bulk actions: three records ticked, the blue bulk-action box, and Suggest terms results in the filter panel.](images/11_records_bulk.png)
+
 > Bulk decisions are recorded as **your own votes**. In dual screening, the other reviewer still screens those records independently, and disagreements still become conflicts.
 
 <a id="136-labels-on-a-record"></a>
@@ -591,6 +613,8 @@ Use this for clear-cut groups. For example, after filtering by the exclusion ter
 3. To create a new label, type its name in **New label** and click **Add**. It is created and applied to this record.
 
 Labels appear as small coloured chips on the record and in the list.
+
+![Figure 11. The Labels menu on a record: tick labels or create a new one.](images/12_labels_menu.png)
 
 <a id="137-suggested-terms"></a>
 ### 13.7 Suggested terms (💡)
@@ -624,6 +648,8 @@ Shortcuts do nothing while the cursor is in a text box. Click outside the box fi
 
 With "most relevant first" ordering, relevant records are found early. For very large searches you may decide to stop before screening everything. The **When can we stop screening?** panel on the Title/abstract tab helps you decide.
 
+![Figure 12. The stopping panel expanded: relevant found, estimated relevant left, estimated recall and excludes in a row.](images/08_stopping.png)
+
 1. Click **When can we stop screening?** to expand it. The coloured label gives a quick view: **keep screening**, **consider checking** or **safe to stop**.
 2. The four boxes show:
    - **Relevant found**: records voted include or maybe, and how many have been screened;
@@ -649,6 +675,8 @@ With "most relevant first" ordering, relevant records are found early. For very 
    3. At full text, **Open PDF** opens the attached paper.
 
 In blind mode only owners can see this tab. Good practice is to discuss conflicts with the other reviewer, then record the agreed decision.
+
+![Figure 13. The Conflicts tab: each reviewer's vote and reason, with the owner's Include and Exclude buttons.](images/13_conflicts.png)
 
 ---
 
@@ -679,6 +707,8 @@ This tab works like the Title/abstract tab, for records included at title/abstra
 
 Records included here are your **included studies**.
 
+![Figure 14. The Full text tab: the record and decision buttons on the left, the attached PDF on the right.](images/14_fulltext.png)
+
 ---
 
 ## 17. Risk of bias / Critical appraisal tab
@@ -700,6 +730,8 @@ Use the list at the top right:
 
 The table shows one row per study and one column per domain, with a traffic-light symbol: **+** low, **!** some concerns, **−** high, **×** critical, **?** no information.
 
+![Figure 15. The appraisal summary table using the Newcastle–Ottawa Scale.](images/15_appraisal_table.png)
+
 ### 17.2 Assessing a study
 
 1. Click a study's row. The form opens below.
@@ -709,6 +741,8 @@ The table shows one row per study and one column per domain, with a traffic-ligh
 5. If another reviewer has assessed the same study, their judgments are shown under each domain. Owners can agree the final version and click **Save as consensus**.
 
 The summary table shows the consensus where it exists, otherwise your own assessment.
+
+![Figure 16. The appraisal form: a judgment and supporting quote for each domain, then the overall judgment.](images/15b_appraisal_form.png)
 
 ### 17.3 Creating a custom tool (owner only)
 
@@ -740,6 +774,8 @@ The first time, the tab says "No fields defined yet".
 3. To add a field, fill in the last row and click **Add**. To change one, edit it and click **Save** on that row. To delete one, click **✕**.
 4. Click **Done**.
 
+![Figure 17. The form editor: field name, type, options and hint for each field.](images/18_form_editor.png)
+
 **Tip for evidence maps:** if a study can have several values (several countries, several algorithms), tell reviewers to separate them with `;`. The evidence map then counts each value.
 
 Example charting form for an ML-in-TB scoping review: Country; WHO region; Study design; Data source; Sample size; TB type (DS/DR); Outcome predicted; ML algorithm(s); Comparator model (e.g. logistic regression); Validation method; Performance metrics (AUC etc.); Key findings; Limitations noted by authors.
@@ -754,6 +790,8 @@ Example charting form for an ML-in-TB scoping review: Country; WHO region; Study
   - **not started**.
 - Values in *✦ grey italics* are Claude's unchecked suggestions.
 - **Export CSV** / **Export Excel** download the table.
+
+![Figure 18. The Data charting tab: the Claude panel, the subscription (charting pack) panel and the table with status for each study.](images/16_charting.png)
 
 ### 18.3 Extracting a study by hand
 
@@ -841,6 +879,8 @@ No API key is needed. Claude runs in Claude Code or claude.ai using your subscri
 4. Click **Save my extraction** (or **Save my charting**). Only now do the values count. The status changes to **yours**.
 5. In dual extraction, the second reviewer does the same, and an owner saves the consensus.
 
+![Figure 19. Verifying Claude's values: each field is pre-filled, with Claude's value and quote underneath, and the PDF beside the form.](images/17_verify_form.png)
+
 ---
 
 ## 20. Meta-analysis tab
@@ -866,6 +906,8 @@ Shown for review types where meta-analysis is required or optional.
 4. **+ Row** adds a row. **Paste from Excel** accepts rows copied from a spreadsheet, tab-separated: study, subgroup, then the data columns.
 5. Click **Save & run**. A row with a problem turns red, with the reason shown.
 
+![Figure 20. The Meta-analysis tab: list of analyses and New analysis (left), model settings and the data grid (right).](images/24_meta_data.png)
+
 ### 20.3 Model settings
 
 - **Random effects: REML** (default), **Random effects: DerSimonian–Laird** or **Fixed effect (inverse variance)**.
@@ -882,6 +924,8 @@ Changing a setting re-runs the analysis.
 - **Small-study effects**: funnel plot and Egger's test. A warning appears with fewer than 10 studies, when these tests are not informative.
 - **Sensitivity: leave-one-out**: the result with each study omitted in turn.
 - **Subgroup analysis** and a test for subgroup differences, if you entered subgroups.
+
+![Figure 21. Meta-analysis results: pooled estimate, heterogeneity, prediction interval and the forest plot with subgroups.](images/24b_meta_results.png)
 
 ### 20.5 Reproducing the analysis in R or Stata
 
@@ -904,7 +948,11 @@ Rates the certainty of evidence for each outcome.
 6. The box at the bottom calculates the certainty live: **⊕⊕⊕⊕ High**, **⊕⊕⊕◯ Moderate**, **⊕⊕◯◯ Low** or **⊕◯◯◯ Very low**.
 7. Click **Save**. The outcome appears in the summary-of-findings table. Click a row to edit it, or **Delete** to remove it.
 
+![Figure 22. The GRADE outcome form with the live certainty rating at the bottom.](images/25b_grade_form.png)
+
 **Excel** and **CSV** download the summary-of-findings table.
+
+![Figure 23. The GRADE summary-of-findings table.](images/25_grade_table.png)
 
 ---
 
@@ -920,6 +968,8 @@ Required for scoping reviews. Built from the extracted/charted data of included 
    - **CSV** downloads the table.
 
 Values separated by `;` in a field are counted separately (see 18.1).
+
+![Figure 24. The Evidence map: distribution by country, publications per year, and an evidence-and-gap map of ML algorithm by outcome predicted.](images/19_evidence_map.png)
 
 ---
 
@@ -941,6 +991,8 @@ Values separated by `;` in a field are counted separately (see 18.1).
 
 "awaiting decision" lines appear while screening is unfinished. They disappear when every record has a final status.
 
+![Figure 25. The PRISMA-ScR flow diagram with download buttons and manual adjustments.](images/20_prisma.png)
+
 ---
 
 ## 24. Reporting checklist tab
@@ -949,6 +1001,8 @@ Values separated by `;` in a field are counted separately (see 18.1).
 2. For each item, set **Status** (**Reported**, **Partly** or **Not applicable**) and type the **Location reported**, for example `Methods, p.5`.
 3. Changes save automatically. The bar at the top shows progress.
 4. **Excel** / **CSV** download the completed checklist for journal submission.
+
+![Figure 26. The PRISMA-ScR reporting checklist with status and location for each item.](images/21_reporting.png)
 
 ---
 
@@ -966,6 +1020,8 @@ Values separated by `;` in a field are counted separately (see 18.1).
 | **Reporting checklist** | Status and location of each item |
 | **Included studies** (RIS) | References of included studies for EndNote, Zotero or Mendeley |
 
+![Figure 27. The Export tab.](images/22_export.png)
+
 ---
 
 ## 26. Overview tab
@@ -977,6 +1033,8 @@ The review's dashboard:
 - **Reviewers**: each reviewer's number of title/abstract and full-text votes.
 - **Inter-rater agreement**: percentage agreement and Cohen's κ for each pair of reviewers who screened at least 5 of the same records. Report κ in your methods.
 - **Records**: a searchable, sortable table of all records. Click one to see its full details, every visible vote, PDF link and Claude's reasoning. **‹ Back** returns.
+
+![Figure 28. The Overview tab: totals, screening progress, reviewers and inter-rater agreement (Cohen's κ), and the records table.](images/23_overview.png)
 
 ---
 
