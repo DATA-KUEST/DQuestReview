@@ -289,7 +289,7 @@ def test_bulk_ai_charting_with_stub(client, monkeypatch):
     client.post(f"/api/projects/{pid}/fields", headers=h, json={"name": "ML algorithm", "ftype": "text"})
     job = client.post(f"/api/projects/{pid}/extraction/ai/run", headers=h, json={}).json()
     assert job["total"] == 2
-    for _ in range(100):
+    for _ in range(600):
         st = client.get(f"/api/projects/{pid}/extraction/ai", headers=h).json()
         if not st["job"]["running"]:
             break

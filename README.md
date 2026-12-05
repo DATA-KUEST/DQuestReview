@@ -96,22 +96,24 @@ pip install -r requirements.txt
 python run_dquest.py              # desktop mode: opens the browser, no login on this computer
 ```
 
-## Moving to a shared server later
+## Putting it online (server)
 
-The same code runs as a multi-user web server with accounts and tokens:
+The same code runs as a multi-user website with accounts and HTTPS. On an Ubuntu VPS (for example Hostinger KVM):
 
 ```bash
-DQUEST_DATA=/srv/dquest uvicorn dquest.main:app --host 0.0.0.0 --port 8000
+git clone https://github.com/DATA-KUEST/DQuestReview.git /opt/dquest
+sudo bash /opt/dquest/packaging/server/setup.sh review.yourdomain.com
 ```
 
-Copy `dquest.db` and `pdfs/` from `%APPDATA%\DQuestReview` into `DQUEST_DATA`. Put it behind HTTPS (for example Caddy or nginx).
-The desktop "owner" account carries over; give it a password first in Settings → Your account.
+The script installs everything, sets up automatic HTTPS (Caddy), a system service, nightly backups and invite-only sign-up, and asks for the administrator account.
+Step-by-step guide, including moving desktop reviews to the server: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).
 
 ## Configuration
 
 | Variable | Purpose |
 |---|---|
 | `DQUEST_DATA` | Data folder (database and PDFs) |
+| `DQUEST_REGISTRATION` | Who can create accounts: `open` (default; desktop), `invite` (needs an admin's invite code; set by the server setup script) or `closed` |
 | `DQUEST_PORT` | Desktop port (default 8765; a free port is chosen if busy) |
 | `ANTHROPIC_API_KEY` | Enables Claude screening suggestions and extraction |
 | `DQUEST_MODEL` | Claude model (default `claude-opus-5-5`) |

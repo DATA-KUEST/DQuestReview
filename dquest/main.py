@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import random
 import secrets
@@ -77,18 +78,73 @@ class Credentials(BaseModel):
     username: str
     password: str
     display_name: Optional[str] = None
+    invite: Optional[str] = None
+
+
+# ---------------------------------------------------------------- sign-up control
+# DQUEST_REGISTRATION: "open" (anyone can create an account; the default, used by the desktop app),
+# "invite" (a new account needs an invite code from an admin) or "closed" (no new accounts).
+REG_MODES = ("open", "invite", "closed")
+INVITE_DAYS = 14
+
+
+def registration_mode() -> str:
+    m = os.environ.get("DQUEST_REGISTRATION", "open").strip().lower()
+    return m if m in REG_MODES else "invite"   # a misspelt value fails safe
+
+
+def is_admin(uid: int) -> bool:
+    """Admins manage invites. Users flagged is_admin; if nobody is flagged, the first account."""
+    if db.row("SELECT 1 FROM users WHERE id=? AND is_admin=1", (uid,)):
+        return True
+    if db.row("SELECT 1 FROM users WHERE is_admin=1"):
+        return False
+    first = db.row("SELECT MIN(id) AS id FROM users")
+    return bool(first and first["id"] == uid)
+
+
+def require_admin(user: dict):
+    if not is_admin(user["id"]):
+        raise HTTPException(403, "Only the site administrator can do this")
+
+
+def create_user(username: str, password: str, display_name: Optional[str] = None, admin: bool = False) -> int:
+    uname = username.strip().lower()
+    if len(uname) < 2 or len(password) < 6:
+        raise HTTPException(400, "Username ≥2 characters and password ≥6 characters required")
+    if not re.fullmatch(r"[a-z0-9._@-]+", uname):
+        raise HTTPException(400, "Username may contain only letters, digits and . _ @ -")
+    if db.row("SELECT id FROM users WHERE username=?", (uname,)):
+        raise HTTPException(409, "Username already taken")
+    cur = db.execute("INSERT INTO users(username, display_name, pw_hash, is_admin) VALUES (?,?,?,?)",
+                     (uname, (display_name or username).strip(), _hash_pw(password), 1 if admin else 0))
+    return cur.lastrowid
+
+
+@app.get("/api/registration")
+def registration_info():
+    return {"mode": registration_mode()}
 
 
 @app.post("/api/register")
 def register(c: Credentials):
-    uname = c.username.strip().lower()
-    if len(uname) < 2 or len(c.password) < 6:
-        raise HTTPException(400, "Username ≥2 characters and password ≥6 characters required")
-    if db.row("SELECT id FROM users WHERE username=?", (uname,)):
-        raise HTTPException(409, "Username already taken")
-    cur = db.execute("INSERT INTO users(username, display_name, pw_hash) VALUES (?,?,?)",
-                     (uname, (c.display_name or c.username).strip(), _hash_pw(c.password)))
-    return login(Credentials(username=uname, password=c.password)) | {"user_id": cur.lastrowid}
+    mode = registration_mode()
+    if mode == "closed":
+        raise HTTPException(403, "New accounts are switched off on this server. Ask the administrator.")
+    code = (c.invite or "").strip()
+    if mode == "invite":
+        if not code:
+            raise HTTPException(403, "An invite code is needed to create an account. Ask the administrator for one.")
+        inv = db.row("SELECT * FROM invites WHERE code=? AND used_by IS NULL AND expires_at > datetime('now')", (code,))
+        if not inv:
+            raise HTTPException(403, "This invite code is not valid: it may be mistyped, already used or expired.")
+    uid = create_user(c.username, c.password, c.display_name)
+    if mode == "invite":
+        cur = db.execute("UPDATE invites SET used_by=?, used_at=datetime('now') WHERE code=? AND used_by IS NULL", (uid, code))
+        if cur.rowcount != 1:   # someone used the same code a moment earlier
+            db.execute("DELETE FROM users WHERE id=?", (uid,))
+            raise HTTPException(403, "This invite code has just been used.")
+    return login(Credentials(username=c.username, password=c.password)) | {"user_id": uid}
 
 
 @app.post("/api/login")
@@ -98,7 +154,37 @@ def login(c: Credentials):
         raise HTTPException(401, "Wrong username or password")
     tok = secrets.token_urlsafe(32)
     db.execute("INSERT INTO sessions(token, user_id) VALUES (?,?)", (tok, u["id"]))
-    return {"token": tok, "user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"]}}
+    return {"token": tok, "user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"],
+                                   "is_admin": is_admin(u["id"])}}
+
+
+class InviteIn(BaseModel):
+    note: str = ""
+
+
+@app.get("/api/invites")
+def list_invites(user=Depends(current_user)):
+    require_admin(user)
+    rows = db.rows("""SELECT i.code, i.note, i.created_at, i.expires_at, i.used_at, u.username AS used_by,
+                      (i.used_by IS NULL AND i.expires_at > datetime('now')) AS active
+                      FROM invites i LEFT JOIN users u ON u.id=i.used_by ORDER BY i.created_at DESC LIMIT 100""")
+    return {"mode": registration_mode(), "days": INVITE_DAYS, "invites": rows}
+
+
+@app.post("/api/invites")
+def create_invite(body: InviteIn, user=Depends(current_user)):
+    require_admin(user)
+    code = secrets.token_urlsafe(9)
+    db.execute("INSERT INTO invites(code, note, created_by, expires_at) VALUES (?,?,?,datetime('now', ?))",
+               (code, body.note.strip()[:200], user["id"], f"+{INVITE_DAYS} days"))
+    return db.row("SELECT code, note, expires_at FROM invites WHERE code=?", (code,))
+
+
+@app.delete("/api/invites/{code}")
+def revoke_invite(code: str, user=Depends(current_user)):
+    require_admin(user)
+    db.execute("DELETE FROM invites WHERE code=? AND used_by IS NULL", (code,))
+    return {"ok": True}
 
 
 @app.post("/api/logout")
@@ -110,7 +196,7 @@ def logout(authorization: Optional[str] = Header(None)):
 
 @app.get("/api/me")
 def me(user=Depends(current_user)):
-    return user
+    return user | {"is_admin": is_admin(user["id"])}
 
 
 # ======================================================================= status logic

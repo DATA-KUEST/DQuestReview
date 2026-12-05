@@ -1068,9 +1068,19 @@ Keep DQuestReview running on your computer while they work. All data stays in yo
 
 In **Settings → Team**, click **Remove** next to the person. Their votes remain.
 
-### 27.4 Moving to a shared server later
+### 27.4 Putting DQuestReview online
 
-The same software can run on a server for teams in different places. Copy `dquest.db` and `pdfs\` to the server's data folder. The README has the technical steps. Give the `owner` account a password first (8.2).
+The same software can run as a website, so teammates in different places can work in the same reviews. You need a small Linux server (a VPS, for example a Hostinger KVM plan) and, ideally, a domain name. Ordinary web-hosting plans cannot run it. A setup script installs everything with one command. The step-by-step guide is in [docs/SERVER_SETUP.md](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/SERVER_SETUP.md).
+
+On a server, sign-up is **invite-only**:
+
+1. The **administrator** (the account created by the setup script) sees an **Invite people** panel on the home page.
+2. Type who the invite is for (optional) and click **Create invite**.
+3. Click **Copy link** and send it to the person. Each link works once and expires after 14 days. **Revoke** cancels an unused one.
+4. The person opens the link, and the **Create an account** page opens with the invite code filled in. They choose a username and password.
+5. Add them to your review in **Settings → Team** (27.1, step 5).
+
+To move your desktop reviews to the server, give the `owner` account a password first (8.2), then follow "Moving your desktop reviews to the server" in the guide.
 
 ---
 
@@ -1213,6 +1223,7 @@ The relevance ranking runs on your computer.
 | **Study / source of evidence** | An included record after full-text screening |
 | **Unscreened / in progress / conflict** | Record statuses; see section 11 |
 | **Blind mode** | Reviewers cannot see each other's decisions |
+| **Invite code** | A single-use code from the site administrator, needed to create an account on a server |
 | **Consensus** | The agreed appraisal or extraction saved by an owner |
 | **Relevance ranking (ML)** | A local model that orders records by likely relevance, learning from your decisions |
 | **Claude** | Anthropic's AI model; optional; suggests scores and extracted values that people check |

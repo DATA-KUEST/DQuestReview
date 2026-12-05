@@ -123,26 +123,38 @@ async function route() {
 const isOwner = () => S.project?.my_role === "owner";
 
 /* ------------------------------------------------------------ auth */
-function viewAuth() {
+async function viewAuth() {
+  const reg0 = await api("GET", "/api/registration").catch(() => ({ mode: "open" }));
+  const mode = reg0.mode;
+  const inviteFromLink = (location.hash.match(/[?&]invite=([\w-]+)/) || [])[1] || "";
   app.innerHTML = `<div class="panel auth">
-    <h2>Sign in to DQuestReview</h2>
+    <h2 id="ah">Sign in to DQuestReview</h2>
     <form id="f">
       <label>Username</label><input name="username" autocomplete="username" required>
       <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
-      <div id="dn" class="hidden"><label>Display name</label><input name="display_name"></div>
+      <div id="dn" class="hidden"><label>Display name</label><input name="display_name">
+        ${mode === "invite" ? `<label>Invite code <span class="hint">from the administrator of this site</span></label><input name="invite" value="${esc(inviteFromLink)}">` : ""}
+      </div>
       <div class="row" style="margin-top:14px"><button class="primary" id="go">Sign in</button>
-      <a href="#" id="sw" class="small">Create an account</a></div>
+      ${mode === "closed" ? "" : `<a href="#" id="sw" class="small">Create an account</a>`}</div>
+      ${mode === "closed" ? `<p class="muted small">New accounts are switched off on this site. Ask the administrator.</p>`
+        : mode === "invite" ? `<p class="muted small">New accounts need an invite code from the administrator.</p>` : ""}
     </form></div>`;
   let reg = false;
-  $("#sw").onclick = (e) => {
-    e.preventDefault(); reg = !reg;
+  const setReg = (on) => {
+    reg = on;
     $("#dn").classList.toggle("hidden", !reg);
+    $("#ah").textContent = reg ? "Create your DQuestReview account" : "Sign in to DQuestReview";
     $("#go").textContent = reg ? "Create account" : "Sign in";
     $("#sw").textContent = reg ? "I already have an account" : "Create an account";
+    $("[name=password]").autocomplete = reg ? "new-password" : "current-password";
   };
+  if ($("#sw")) $("#sw").onclick = (e) => { e.preventDefault(); setReg(!reg); };
+  if (inviteFromLink && $("#sw")) setReg(true);
   $("#f").onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
+    if (!reg) { delete fd.invite; delete fd.display_name; }
     const res = await api("POST", reg ? "/api/register" : "/api/login", fd);
     S.token = res.token; S.user = res.user;
     localStorage.setItem("dq_token", S.token); localStorage.setItem("dq_user", JSON.stringify(S.user));
@@ -151,10 +163,39 @@ function viewAuth() {
   };
 }
 
+/* ------------------------------------------------------------ invites (site admin) */
+async function renderInvites(el) {
+  const d = await api("GET", "/api/invites").catch(() => null);
+  if (!el.isConnected) return;
+  if (!d || d.mode === "open") { el.remove(); return; }
+  const link = (c) => `${location.origin}/#/join?invite=${c}`;
+  el.innerHTML = `<h2>Invite people</h2>
+    <p class="small">${d.mode === "invite" ? `Sign-up on this site needs an invite. Each code works once and expires after ${d.days} days. Send the link to the person; after they have an account, add them to a review in Settings → Team.`
+      : "Sign-up is switched off on this site (DQUEST_REGISTRATION=closed). Invite codes are not accepted while it is closed."}</p>
+    <form id="invf" class="row"><input name="note" placeholder="Who is it for? (optional, e.g. Jane, second reviewer)"><button class="primary">Create invite</button></form>
+    <div id="newinv"></div>
+    ${d.invites.length ? `<table class="small" style="margin-top:10px"><tr><th>For</th><th>Code</th><th>Status</th><th></th></tr>${d.invites.map((i) => `<tr>
+      <td>${esc(i.note || "—")}</td><td><code>${esc(i.code)}</code></td>
+      <td>${i.used_by ? `used by <b>@${esc(i.used_by)}</b>` : i.active ? `open · expires ${esc(i.expires_at.slice(0, 10))}` : "expired"}</td>
+      <td>${i.active ? `<button class="small" data-copy="${esc(i.code)}">Copy link</button> <button class="small danger" data-rev="${esc(i.code)}">Revoke</button>` : ""}</td></tr>`).join("")}</table>` : ""}`;
+  const copy = async (c) => { try { await navigator.clipboard.writeText(link(c)); toast("Invite link copied"); } catch { prompt("Copy this invite link:", link(c)); } };
+  el.querySelector("#invf").onsubmit = async (e) => {
+    e.preventDefault();
+    const inv = await api("POST", "/api/invites", Object.fromEntries(new FormData(e.target)));
+    await renderInvites(el);
+    el.querySelector("#newinv").innerHTML = `<div class="ai-box small" style="margin-top:10px">Invite link: <b>${esc(link(inv.code))}</b><br>Or the code <code>${esc(inv.code)}</code> on the "Create an account" page.
+      <div class="row" style="margin-top:6px"><button class="small" id="cpnew">Copy link</button></div></div>`;
+    el.querySelector("#cpnew").onclick = () => copy(inv.code);
+  };
+  el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
+  el.querySelectorAll("[data-rev]").forEach((b) => (b.onclick = async () => { await api("DELETE", `/api/invites/${b.dataset.rev}`); renderInvites(el); }));
+}
+
 /* ------------------------------------------------------------ projects */
 async function viewProjects() {
-  const [ps, M] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/methods")]);
+  const [ps, M, me] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/methods"), api("GET", "/api/me").catch(() => null)]);
   S.methods = M;
+  if (me && S.user) { S.user.is_admin = !!me.is_admin; localStorage.setItem("dq_user", JSON.stringify(S.user)); }
   const types = Object.entries(M.review_types);
   app.innerHTML = `<div class="grid g2">
     <div class="panel"><h2>Your reviews</h2>
@@ -168,7 +209,9 @@ async function viewProjects() {
       <label>Type of evidence synthesis</label>
       <select name="review_type" id="rtype">${types.map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join("")}</select>
       <div id="rtinfo" class="ai-box"></div>
-      <div class="row" style="margin-top:14px"><button class="primary">Create</button></div></form></div></div>`;
+      <div class="row" style="margin-top:14px"><button class="primary">Create</button></div></form></div></div>
+    ${S.user?.is_admin ? `<div class="panel" id="invites" style="margin-top:16px"></div>` : ""}`;
+  if ($("#invites")) renderInvites($("#invites"));
   const info = () => {
     const t = M.review_types[$("#rtype").value];
     const mods = Object.entries(t.modules).map(([k, v]) => `${{ rob: "Critical appraisal", grade: "GRADE", meta: "Meta-analysis", map: "Evidence map" }[k]}: <b>${v}</b>`).join(" · ");

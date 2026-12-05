@@ -17,6 +17,16 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS invites (
+    code TEXT PRIMARY KEY,
+    note TEXT DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT NOT NULL,
+    used_by INTEGER,
+    used_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -235,6 +245,7 @@ def get_conn() -> sqlite3.Connection:
 MIGRATIONS = {
     "projects": [("review_type", "TEXT DEFAULT 'systematic_review'"), ("framework", "TEXT DEFAULT '{}'"),
                  ("stop_sample", "TEXT"), ("registration", "TEXT DEFAULT ''")],
+    "users": [("is_admin", "INTEGER DEFAULT 0")],
     "imports": [("search_query", "TEXT DEFAULT ''"), ("search_date", "TEXT DEFAULT ''")],
 }
 
