@@ -586,7 +586,7 @@ function robForm(ov, rid) {
 
 function robTemplateForm() {
   $("#robform").innerHTML = `<div class="panel"><h3>Custom appraisal tool</h3><form id="ctf">
-    <label>Name</label><input name="name" required placeholder="e.g. JBI checklist for prevalence studies">
+    <label>Name</label><input name="name" required placeholder="e.g. AMSTAR 2">
     <label>Domains / items <span class="hint">one per line; optional hint after “|”</span></label><textarea name="domains" rows="6" placeholder="Sample frame appropriate? | Was the sample frame appropriate to address the target population?"></textarea>
     <label>Judgment options <span class="hint">comma-separated</span></label><input name="judgments" value="Yes, No, Unclear, Not applicable">
     <label>Overall options <span class="hint">comma-separated</span></label><input name="overall" value="Include, Exclude, Seek further info">

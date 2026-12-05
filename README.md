@@ -14,6 +14,8 @@ Each review type gets its own question framework, reporting guideline, flow-diag
 | Rapid review | PICO | PRISMA 2020 (+ stated shortcuts) | required | optional | optional | optional |
 | Umbrella review | PICO | PRISMA 2020 | required (e.g. AMSTAR 2 as a custom tool) | optional | optional | optional |
 
+**New to DQuestReview? Read the step-by-step [User Manual](docs/USER_MANUAL.md).**
+
 ## Features
 
 **Searching and importing**
