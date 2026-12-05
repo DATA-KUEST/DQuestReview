@@ -163,12 +163,49 @@ async function viewAuth() {
   };
 }
 
+/* ------------------------------------------------------------ share online for testing (desktop) */
+async function renderOnlineShare(el, wasOn) {
+  const d = await api("GET", "/api/desktop").catch(() => null);
+  if (!el.isConnected || !d || !d.desktop || !d.local) return;
+  const t = d.tunnel || { status: "off" };
+  el.classList.remove("hidden");
+  const busy = t.status === "starting" || t.status === "downloading";
+  el.innerHTML = `<h2>Share online for testing</h2>
+    <p class="small">Gives this computer a temporary public web address so testers outside your network can use DQuestReview in their browser. Free, no account needed (Cloudflare quick tunnel).</p>
+    <ul class="small" style="margin:4px 0 10px;padding-left:18px">
+      <li>It works only while this computer is on and DQuestReview is running. The address changes each time you start sharing.</li>
+      <li>While sharing is on, sign-up is <b>invite-only</b>: create invite links below and send them with the address. Visitors must sign in; they never get your account.</li>
+      <li>Testers see only the reviews you add them to (Settings → Team). Use a test review, not confidential data.</li></ul>
+    ${t.status === "on" ? `<div class="ai-box"><b>Online at:</b> <a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.url)}</a>
+        <div class="row" style="margin-top:8px"><button class="small" id="tcopy">Copy address</button><button class="small danger" id="tstop">Stop sharing</button></div></div>`
+      : busy ? `<p class="small"><b>${t.status === "downloading" ? `Downloading the tunnel program (once only)… ${t.progress || 0}%` : "Starting… this takes up to 30 seconds."}</b></p>
+        <button class="small" id="tstop">Cancel</button>`
+      : `${t.status === "error" ? `<p class="small" style="color:var(--bad,#b42318)">Could not start: ${esc(t.error)}</p>` : ""}
+        <button class="primary" id="tstart">Start sharing online</button>`}`;
+  const again = () => renderOnlineShare(el, t.status === "on");
+  if ($("#tstart")) $("#tstart").onclick = async () => {
+    if (!confirm("Make DQuestReview reachable from the internet while it runs?\n\nSign-up becomes invite-only. Testers sign in with their own accounts and see only reviews you add them to.")) return;
+    await api("POST", "/api/desktop/tunnel"); again();
+  };
+  if ($("#tstop")) $("#tstop").onclick = async () => { await api("DELETE", "/api/desktop/tunnel"); viewProjects(); };
+  if ($("#tcopy")) $("#tcopy").onclick = async () => { try { await navigator.clipboard.writeText(t.url); toast("Address copied"); } catch { prompt("Copy this address:", t.url); } };
+  if (busy) setTimeout(() => el.isConnected && again(), 1500);
+  else if (t.status === "on" && !wasOn) {   // the invite panel appears now that sign-up is invite-only
+    const inv = $("#invites");
+    if (inv) renderInvites(inv);
+    else if (S.user?.is_admin) { el.insertAdjacentHTML("afterend", `<div class="panel" id="invites" style="margin-top:16px"></div>`); renderInvites($("#invites")); }
+  }
+}
+
 /* ------------------------------------------------------------ invites (site admin) */
 async function renderInvites(el) {
   const d = await api("GET", "/api/invites").catch(() => null);
   if (!el.isConnected) return;
   if (!d || d.mode === "open") { el.remove(); return; }
-  const link = (c) => `${location.origin}/#/join?invite=${c}`;
+  const desk = await api("GET", "/api/desktop").catch(() => null);
+  if (!el.isConnected) return;
+  const base = desk?.tunnel?.status === "on" ? desk.tunnel.url : location.origin;
+  const link = (c) => `${base}/#/join?invite=${c}`;
   el.innerHTML = `<h2>Invite people</h2>
     <p class="small">${d.mode === "invite" ? `Sign-up on this site needs an invite. Each code works once and expires after ${d.days} days. Send the link to the person; after they have an account, add them to a review in Settings → Team.`
       : "Sign-up is switched off on this site (DQUEST_REGISTRATION=closed). Invite codes are not accepted while it is closed."}</p>
@@ -210,7 +247,9 @@ async function viewProjects() {
       <select name="review_type" id="rtype">${types.map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join("")}</select>
       <div id="rtinfo" class="ai-box"></div>
       <div class="row" style="margin-top:14px"><button class="primary">Create</button></div></form></div></div>
+    <div class="panel hidden" id="online" style="margin-top:16px"></div>
     ${S.user?.is_admin ? `<div class="panel" id="invites" style="margin-top:16px"></div>` : ""}`;
+  renderOnlineShare($("#online"));
   if ($("#invites")) renderInvites($("#invites"));
   const info = () => {
     const t = M.review_types[$("#rtype").value];

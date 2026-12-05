@@ -90,7 +90,12 @@ INVITE_DAYS = 14
 
 def registration_mode() -> str:
     m = os.environ.get("DQUEST_REGISTRATION", "open").strip().lower()
-    return m if m in REG_MODES else "invite"   # a misspelt value fails safe
+    m = m if m in REG_MODES else "invite"   # a misspelt value fails safe
+    if m == "open":
+        from . import tunnel
+        if tunnel.active():                 # shared online from the desktop app: never open sign-up
+            return "invite"
+    return m
 
 
 def is_admin(uid: int) -> bool:

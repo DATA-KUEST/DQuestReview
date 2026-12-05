@@ -1082,6 +1082,25 @@ On a server, sign-up is **invite-only**:
 
 To move your desktop reviews to the server, give the `owner` account a password first (8.2), then follow "Moving your desktop reviews to the server" in the guide.
 
+### 27.5 Sharing online for testing, without a server
+
+For short test sessions with people outside your network, the desktop app can give your computer a temporary public web address. It is free and needs no account (it uses a Cloudflare "quick tunnel").
+
+1. On the home page, find **Share online for testing**. It appears only on the computer running DQuestReview.
+2. Click **Start sharing online** and confirm.
+   - The first time, DQuestReview downloads the tunnel program (about 55 MB). This happens once.
+   - After up to 30 seconds the panel shows **Online at: https://….trycloudflare.com**. **Copy address** copies it.
+3. While sharing is on, sign-up is **invite-only**, and the **Invite people** panel appears below. Type who the invite is for, click **Create invite**, then **Copy link** and send it. The link already contains the online address.
+4. When the person has created their account, add them to your review in **Settings → Team** (27.1, step 5).
+5. **Stop sharing** takes the address offline. Quitting DQuestReview also stops it.
+
+Good to know:
+
+- The address works only while your computer is on and DQuestReview is running, and it **changes each time** you start sharing. Testers' accounts and work are kept.
+- People who come in through the address must sign in. They never get your account, and they see only the reviews you add them to.
+- Use a test review with made-up or published records. For a permanent site, use a server (27.4).
+- The [tester guide](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md) has instructions you can send to testers.
+
 ---
 
 ## 28. Backing up, moving and restoring your data

@@ -88,6 +88,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            **Download `DQuestReview-Setup-${{ steps.v.outputs.version }}.exe` below and run it** (Windows 10 or 11).
+            Testers: please read the [tester guide](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md) first.
+            Full instructions: [user manual](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/USER_MANUAL.md).
+            The portable zip runs without installing: unzip it and start `DQuestReview.exe`.
           files: |
             dist/DQuestReview-Setup-*.exe
             dist/DQuestReview-*-windows-portable.zip

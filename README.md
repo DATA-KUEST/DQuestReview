@@ -108,6 +108,8 @@ sudo bash /opt/dquest/packaging/server/setup.sh review.yourdomain.com
 The script installs everything, sets up automatic HTTPS (Caddy), a system service, nightly backups and invite-only sign-up, and asks for the administrator account.
 Step-by-step guide, including moving desktop reviews to the server: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).
 
+**No server?** For short test sessions, the desktop app's home page has **Share online for testing**. It opens a free Cloudflare quick tunnel to your computer, with invite-only sign-up while it is on. Requests through the tunnel are never treated as the local user. Instructions for beta testers: [docs/TESTER_GUIDE.md](docs/TESTER_GUIDE.md).
+
 ## Configuration
 
 | Variable | Purpose |

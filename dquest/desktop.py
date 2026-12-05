@@ -88,6 +88,8 @@ def main():
                 time.sleep(0.5)
         except KeyboardInterrupt:
             pass
+    from dquest import tunnel
+    tunnel.stop()          # never leave the public tunnel running after DQuestReview closes
     server.should_exit = True
     t.join(timeout=5)
 

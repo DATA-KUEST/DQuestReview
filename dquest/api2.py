@@ -18,7 +18,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from scipy import stats
 
-from . import ai, db, meta, methods, sources
+from . import ai, db, meta, methods, sources, tunnel
 from . import main as M
 
 router = APIRouter()
@@ -541,8 +541,31 @@ def _is_desktop():
     return os.environ.get("DQUEST_DESKTOP") == "1"
 
 
+LOOPBACK = ("127.0.0.1", "::1", "localhost")
+# Headers added by reverse proxies and tunnels (Cloudflare, ngrok, Tailscale, nginx, Caddy...).
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip",
+                 "cf-connecting-ip", "cf-ray", "true-client-ip", "x-original-forwarded-for",
+                 "tailscale-user-login", "ngrok-skip-browser-warning")
+
+
+def _host_name(host_header: str) -> str:
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):                      # [::1]:8765
+        return h[1:h.find("]")] if "]" in h else h
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
 def _is_local(request: Request):
-    return request.client is not None and request.client.host in ("127.0.0.1", "::1", "localhost")
+    """True only for a browser on this computer talking to it directly.
+
+    A tunnel or reverse proxy also connects from 127.0.0.1, so a loopback peer is not enough:
+    the request must carry no proxy headers and must have been addressed to a loopback name.
+    """
+    if request.client is None or request.client.host not in LOOPBACK:
+        return False
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    return _host_name(request.headers.get("host", "")) in LOOPBACK
 
 
 def lan_addresses():
@@ -581,11 +604,11 @@ def local_session(request: Request):
 def desktop_info(request: Request):
     if not _is_desktop():
         return {"desktop": False}
-    info = {"desktop": True, "local": _is_local(request), "share": db.get_setting("share_lan", "0") == "1",
-            "port": int(os.environ.get("DQUEST_PORT", "8765")), "data_dir": str(db.db_path().parent)}
-    if info["local"]:
-        info["addresses"] = lan_addresses()
-    return info
+    if not _is_local(request):
+        return {"desktop": True, "local": False}
+    return {"desktop": True, "local": True, "share": db.get_setting("share_lan", "0") == "1",
+            "port": int(os.environ.get("DQUEST_PORT", "8765")), "data_dir": str(db.db_path().parent),
+            "addresses": lan_addresses(), "tunnel": tunnel.state()}
 
 
 class DesktopIn(BaseModel):
@@ -598,6 +621,29 @@ def desktop_save(body: DesktopIn, request: Request):
         raise HTTPException(403, "Only the person at this computer can change sharing")
     db.set_setting("share_lan", "1" if body.share else "0")
     return {"ok": True, "restart_required": True}
+
+
+def _require_desk_local(request: Request):
+    if not (_is_desktop() and _is_local(request)):
+        raise HTTPException(403, "Only the person at this computer can change online sharing")
+
+
+@router.get("/api/desktop/tunnel")
+def tunnel_status(request: Request):
+    _require_desk_local(request)
+    return tunnel.state()
+
+
+@router.post("/api/desktop/tunnel")
+def tunnel_start(request: Request, user=Depends(cu)):
+    _require_desk_local(request)
+    return tunnel.start(int(os.environ.get("DQUEST_PORT", "8765")), db.db_path().parent / "tools")
+
+
+@router.delete("/api/desktop/tunnel")
+def tunnel_stop(request: Request, user=Depends(cu)):
+    _require_desk_local(request)
+    return tunnel.stop()
 
 
 # ======================================================================= complete truncated abstracts / metadata
