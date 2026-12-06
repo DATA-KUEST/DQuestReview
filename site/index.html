@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DQuestReview: systematic and scoping reviews, from search to PRISMA</title>
+<meta name="description" content="DQuestReview takes a systematic or scoping review from database search to screening, appraisal, data extraction, meta-analysis, GRADE and the PRISMA flow diagram. Free during beta.">
+<meta property="og:title" content="DQuestReview: evidence synthesis, from search to PRISMA">
+<meta property="og:description" content="Screening, appraisal, extraction, meta-analysis, GRADE and PRISMA in one place. Free during beta.">
+<meta property="og:image" content="images/records.webp">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.png">
+<style>
+:root {
+  --bg: #ffffff; --bg2: #f4f6fb; --panel: #ffffff; --ink: #111a2e; --ink2: #3c4760; --muted: #64708a; --line: #e1e6f0;
+  --navy: #1b3a8a; --accent: #2f5fd0; --accent-ink: #ffffff; --accent-soft: #e8eefc;
+  --ok: #1f8a4c; --ok-bg: #e3f4ea; --warn: #b07a10; --warn-bg: #fbf1dc;
+  --shadow: 0 1px 2px rgba(17,26,46,.06), 0 12px 32px -12px rgba(17,26,46,.18);
+  --radius: 14px; --wrap: 1160px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f131a; --bg2: #151a23; --panel: #1a202b; --ink: #e8ebf2; --ink2: #c3c9d6; --muted: #98a1b3; --line: #2a3140;
+    --navy: #9db6f5; --accent: #6b93f0; --accent-ink: #0d1117; --accent-soft: #1d2a45;
+    --ok: #5ccf8b; --ok-bg: #183126; --warn: #e0b155; --warn-bg: #382d16;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px -12px rgba(0,0,0,.6);
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+img { max-width: 100%; display: block; }
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.15; letter-spacing: -.015em; margin: 0 0 .5em; }
+h1 { font-size: clamp(2.1rem, 4.6vw, 3.4rem); font-weight: 800; }
+h2 { font-size: clamp(1.6rem, 3vw, 2.3rem); font-weight: 750; }
+h3 { font-size: 1.08rem; font-weight: 650; }
+p { margin: 0 0 1em; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 16px; }
+section { padding: 84px 0; }
+.alt { background: var(--bg2); border-block: 1px solid var(--line); }
+.eyebrow { display: inline-block; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
+.lead { font-size: clamp(1.05rem, 1.6vw, 1.2rem); color: var(--ink2); max-width: 46em; }
+.center { text-align: center; } .center .lead { margin-inline: auto; }
+.muted { color: var(--muted); } .small { font-size: .88rem; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 10px; font-weight: 650; text-decoration: none; border: 1px solid transparent; transition: transform .12s ease, box-shadow .12s ease, background .12s; }
+.btn:hover { transform: translateY(-1px); }
+.btn-primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 6px 18px -8px var(--accent); }
+.btn-ghost { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.btn-ghost:hover { border-color: var(--accent); }
+.btn svg { width: 18px; height: 18px; flex: none; }
+
+/* header */
+header.top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
+.nav { display: flex; align-items: center; gap: 22px; height: 64px; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.12rem; color: var(--ink); text-decoration: none; }
+.logo svg { width: 30px; height: 30px; }
+.nav-links { display: flex; gap: 22px; margin-left: 12px; }
+.nav-links a { color: var(--ink2); text-decoration: none; font-weight: 550; font-size: .95rem; }
+.nav-links a:hover { color: var(--accent); }
+.nav .spacer { flex: 1; }
+.nav .btn { padding: 9px 16px; font-size: .93rem; }
+.menu-btn { display: none; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; color: var(--ink); }
+@media (max-width: 860px) {
+  .nav-links { display: none; position: absolute; top: 64px; left: 0; right: 0; flex-direction: column; gap: 0; margin: 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .nav-links a { padding: 14px 16px; border-top: 1px solid var(--line); }
+  .nav-links.open { display: flex; }
+  .menu-btn { display: inline-flex; }
+  .nav .btn-desktop { display: none; }
+}
+
+/* hero */
+.hero { padding: 72px 0 40px; background: radial-gradient(1100px 480px at 85% -10%, var(--accent-soft), transparent 70%); }
+.badge { display: inline-flex; align-items: center; gap: 8px; background: var(--ok-bg); color: var(--ok); font-weight: 700; font-size: .85rem; padding: 6px 12px; border-radius: 999px; margin-bottom: 18px; }
+.badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.hero .ctas { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 14px; }
+.hero h1 span { color: var(--accent); }
+.shot { border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); }
+.shot .bar { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.shot .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.hero .shot { margin-top: 48px; }
+
+/* chips */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 22px; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 7px 14px; font-size: .92rem; font-weight: 550; color: var(--ink2); }
+.chip b { color: var(--accent); font-weight: 700; }
+
+/* steps */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 40px; counter-reset: s; }
+@media (max-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; position: relative; }
+.step::before { counter-increment: s; content: counter(s); position: absolute; top: 20px; right: 20px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .9rem; color: var(--accent); background: var(--accent-soft); }
+.step h3 { padding-right: 40px; }
+.step p { color: var(--ink2); font-size: .96rem; margin: 0; }
+
+/* showcase */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 34px 0 22px; }
+.tab { border: 1px solid var(--line); background: var(--panel); color: var(--ink2); padding: 9px 16px; border-radius: 999px; font: inherit; font-weight: 600; font-size: .93rem; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.panelx { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); gap: 34px; align-items: center; }
+@media (max-width: 900px) { .panelx { grid-template-columns: minmax(0, 1fr); } }
+.panelx ul { padding-left: 1.1em; margin: 0; color: var(--ink2); }
+.panelx li { margin-bottom: .45em; }
+.panelx[hidden] { display: none; }
+
+/* feature grid */
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 40px; }
+@media (max-width: 900px) { .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .grid3 { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+.card .ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); margin-bottom: 14px; }
+.card .ic svg { width: 22px; height: 22px; }
+.card p { color: var(--ink2); font-size: .96rem; margin: 0; }
+
+/* split */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+@media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.ticks { list-style: none; padding: 0; margin: 18px 0 0; }
+.ticks li { padding-left: 30px; position: relative; margin-bottom: 12px; color: var(--ink2); }
+.ticks li::before { content: ""; position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--ok-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f8a4c' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/12px no-repeat; }
+.ticks b { color: var(--ink); }
+.modes { display: grid; gap: 14px; }
+.mode { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; display: flex; gap: 16px; align-items: flex-start; }
+.mode .ic { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.mode .ic svg { width: 22px; height: 22px; }
+.mode h3 { margin-bottom: 4px; }
+.mode p { margin: 0; color: var(--ink2); font-size: .95rem; }
+
+/* pricing */
+.price-wrap { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; margin-top: 40px; align-items: stretch; }
+@media (max-width: 900px) { .price-wrap { grid-template-columns: minmax(0, 1fr); } }
+.price { background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 30px; box-shadow: var(--shadow); }
+.price .amount { font-size: 3rem; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+.price .amount small { font-size: 1rem; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.price .ticks { columns: 2; column-gap: 24px; }
+@media (max-width: 600px) { .price .ticks { columns: 1; } }
+.price .ticks li { break-inside: avoid; }
+.later { background: var(--bg2); border: 1px dashed var(--line); border-radius: 18px; padding: 30px; }
+.later h3 { font-size: 1.2rem; }
+
+/* faq */
+.faq { max-width: 820px; margin: 36px auto 0; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px 20px; margin-bottom: 12px; }
+summary { cursor: pointer; font-weight: 650; padding: 14px 0; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--accent); font-weight: 800; font-size: 1.2rem; line-height: 1; }
+details[open] summary::after { content: "–"; }
+details p { color: var(--ink2); }
+
+/* cta band */
+.band { background: linear-gradient(135deg, var(--navy), var(--accent)); color: #fff; border-radius: 22px; padding: 52px 32px; text-align: center; }
+.band h2 { color: #fff; }
+.band p { color: rgba(255,255,255,.88); max-width: 40em; margin-inline: auto; }
+.band .btn-primary { background: #fff; color: #1b3a8a; box-shadow: none; }
+.band .btn-ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,.55); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .band { background: linear-gradient(135deg, #1b3a8a, #2f5fd0); } }
+
+footer { padding: 40px 0 56px; border-top: 1px solid var(--line); margin-top: 84px; }
+.foot { display: flex; flex-wrap: wrap; gap: 24px; justify-content: space-between; align-items: center; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 20px; }
+.foot a { color: var(--ink2); text-decoration: none; font-size: .93rem; }
+.foot a:hover { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap nav">
+    <a class="logo" href="#top" aria-label="DQuestReview home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f5fd0"/><circle cx="14" cy="14" r="7" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M19.2 19.2l5.6 5.6" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/><path d="M10.8 14.2l2.2 2.2 4.2-4.6" fill="none" stroke="#9fe0b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      DQuestReview
+    </a>
+    <nav class="nav-links" id="navlinks">
+      <a href="#workflow">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#data">Your data</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/USER_MANUAL.md">Manual</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn btn-primary btn-desktop" href="https://github.com/DATA-KUEST/DQuestReview/releases">Download beta</a>
+    <button class="menu-btn" id="menubtn" aria-label="Menu" aria-expanded="false" aria-controls="navlinks">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- HERO -->
+<section class="hero">
+  <div class="wrap">
+    <span class="badge"><i></i> Free during beta</span>
+    <h1>Evidence synthesis,<br><span>from search to PRISMA.</span></h1>
+    <p class="lead">DQuestReview takes a systematic or scoping review through every stage: searching, de-duplicating, screening, appraisal, data extraction, meta-analysis, GRADE and the PRISMA flow diagram. It all happens in one place, with your team, and with AI that suggests but never decides.</p>
+    <div class="ctas">
+      <a class="btn btn-primary" href="https://github.com/DATA-KUEST/DQuestReview/releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+        Download for Windows
+      </a>
+      <a class="btn btn-ghost" href="#workflow">See how it works</a>
+    </div>
+    <p class="small muted">Windows 10 and 11 · Runs on your own computer · No account needed to start</p>
+    <div class="shot"><div class="bar"><i></i><i></i><i></i></div>
+      <img src="images/records.webp" width="1600" height="1029" alt="The Records view of DQuestReview: filters on the left, a list of records in the middle and the selected record's details on the right.">
+    </div>
+    <p class="small muted center" style="margin-top:10px">Example review with made-up records.</p>
+  </div>
+</section>
+
+<!-- REVIEW TYPES -->
+<section style="padding-top:40px">
+  <div class="wrap center">
+    <span class="eyebrow">One tool, many review types</span>
+    <h2>Set up for the review you are doing</h2>
+    <p class="lead">Choose the review type and DQuestReview sets the question framework, the reporting guideline, the default number of reviewers and the stages you need.</p>
+    <div class="chips">
+      <span class="chip">Systematic review</span>
+      <span class="chip">Systematic review with meta-analysis</span>
+      <span class="chip">Review of prevalence</span>
+      <span class="chip">Scoping review</span>
+      <span class="chip">Rapid review</span>
+      <span class="chip">Umbrella review</span>
+      <span class="chip">Other evidence syntheses</span>
+    </div>
+    <div class="chips">
+      <span class="chip"><b>PICO</b> · PCC · CoCoPop</span>
+      <span class="chip"><b>PRISMA 2020</b> · PRISMA-ScR</span>
+    </div>
+  </div>
+</section>
+
+<!-- WORKFLOW -->
+<section id="workflow" class="alt">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">How it works</span>
+      <h2>Every stage of the review, in order</h2>
+      <p class="lead">Each stage feeds the next. Every decision is recorded with its reason, so your PRISMA counts are always up to date.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><h3>Plan</h3><p>Write the protocol with the right question framework, inclusion criteria and registration details, and see which methods apply.</p></div>
+      <div class="step"><h3>Search &amp; import</h3><p>Search PubMed or OpenAlex inside the app, or import RIS, BibTeX, PubMed (NBIB) and CSV files. The query and date are saved for reporting.</p></div>
+      <div class="step"><h3>Remove duplicates</h3><p>One click merges pairs with the same DOI or PMID. Other likely duplicates are shown side by side for you to decide.</p></div>
+      <div class="step"><h3>Screen</h3><p>Title/abstract and full-text screening with keyboard shortcuts, blind dual screening, conflict resolution and relevance ranking.</p></div>
+      <div class="step"><h3>Appraise &amp; extract</h3><p>Risk-of-bias and appraisal tools, extraction or charting forms you design, and optional Claude suggestions that you verify.</p></div>
+      <div class="step"><h3>Synthesise &amp; report</h3><p>Meta-analysis, GRADE summary of findings, evidence maps, the PRISMA flow diagram and reporting checklist, and exports for your manuscript.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- SHOWCASE -->
+<section id="tour">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Take a look</span>
+      <h2>Built for the way reviewers work</h2>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Product tour">
+      <button class="tab" role="tab" aria-selected="true" aria-controls="p-screen" id="t-screen">Screening</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-verify" id="t-verify">AI-assisted extraction</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-meta" id="t-meta">Meta-analysis</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-prisma" id="t-prisma">PRISMA</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-map" id="t-map">Evidence map</button>
+    </div>
+
+    <div class="panelx" role="tabpanel" id="p-screen" aria-labelledby="t-screen">
+      <div><h3>Screen faster, without cutting corners</h3>
+        <ul><li>One record at a time, with your inclusion and exclusion terms highlighted.</li>
+          <li>Include, maybe or exclude with one key; exclusion reasons on keys 1–9.</li>
+          <li>Relevance ranking learns from your decisions and shows likely includes first.</li>
+          <li>A stopping panel estimates how many relevant records are left.</li></ul></div>
+      <div class="shot"><img loading="lazy" src="images/screening.webp" width="1600" height="1029" alt="Title and abstract screening: a record with highlighted terms and Include, Maybe and Exclude buttons."></div>
+    </div>
+    <div class="panelx" role="tabpanel" id="p-verify" aria-labelledby="t-verify" hidden>
+      <div><h3>AI suggests. You verify.</h3>
+        <ul><li>Claude reads the full-text PDF and pre-fills your extraction form.</li>
+          <li>Each value comes with the supporting quote and page, shown next to the PDF.</li>
+          <li>Nothing counts until a reviewer checks it and saves.</li>
+          <li>No API key? Export a charting pack and use your Claude subscription instead.</li></ul></div>
+      <div class="shot"><img loading="lazy" src="images/verify.webp" width="1600" height="1178" alt="Verifying Claude's suggested values: each field is pre-filled with a supporting quote, with the PDF beside the form."></div>
+    </div>
+    <div class="panelx" role="tabpanel" id="p-meta" aria-labelledby="t-meta" hidden>
+      <div><h3>Meta-analysis built in</h3>
+        <ul><li>Binary, continuous, proportion and generic (estimate and CI) data.</li>
+          <li>REML or DerSimonian–Laird random effects, Hartung–Knapp, prediction intervals.</li>
+          <li>Forest plots, subgroups, funnel plot, Egger's test and leave-one-out.</li>
+          <li>Download an R or Stata script that reproduces the analysis.</li></ul></div>
+      <div class="shot"><img loading="lazy" src="images/meta.webp" width="1428" height="1002" alt="Meta-analysis results with the pooled estimate, heterogeneity statistics and a forest plot with subgroups."></div>
+    </div>
+    <div class="panelx" role="tabpanel" id="p-prisma" aria-labelledby="t-prisma" hidden>
+      <div><h3>PRISMA, kept up to date for you</h3>
+        <ul><li>The PRISMA 2020 or PRISMA-ScR flow diagram updates as you work.</li>
+          <li>Full-text exclusions are counted by reason.</li>
+          <li>Download as SVG or PNG for your manuscript.</li>
+          <li>Fill in the reporting checklist and export it for submission.</li></ul></div>
+      <div class="shot"><img loading="lazy" src="images/prisma.webp" width="1600" height="1202" alt="A PRISMA-ScR flow diagram generated from the review's records and decisions."></div>
+    </div>
+    <div class="panelx" role="tabpanel" id="p-map" aria-labelledby="t-map" hidden>
+      <div><h3>Map the evidence</h3>
+        <ul><li>Bar charts for any charted field, such as country or study design.</li>
+          <li>Publications per year.</li>
+          <li>Evidence-and-gap maps for any two fields, with gaps outlined.</li>
+          <li>Ideal for scoping reviews.</li></ul></div>
+      <div class="shot"><img loading="lazy" src="images/map.webp" width="1600" height="1051" alt="An evidence map with distributions by country, publications per year and an evidence-and-gap map."></div>
+    </div>
+  </div>
+</section>
+
+<!-- FEATURES -->
+<section id="features" class="alt">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Features</span>
+      <h2>Everything a review team needs</h2>
+    </div>
+    <div class="grid3">
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.6"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M14.8 15.2c2.6-.4 4.9.8 5.7 3.8"/></svg></div>
+        <h3>Blind dual screening</h3><p>One, two or three reviewers per record, blind mode, a conflicts queue, and Cohen's κ for your methods section.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></div>
+        <h3>Records view with filters</h3><p>Filter by decision, status, label, highlight term, year or journal, then act on many records at once.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l8-8h7v7l-8 8z"/><circle cx="15.5" cy="8.5" r="1.4"/></svg></div>
+        <h3>Labels and highlight terms</h3><p>Organise records with coloured labels. Select a word to make it a highlight term, or let the app suggest terms from your decisions.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/></svg></div>
+        <h3>Know when to stop</h3><p>Estimated recall, relevant records left, and a random-sample stopping test for a defensible decision.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3>Critical appraisal</h3><p>RoB 2, ROBINS-I, Newcastle–Ottawa, QUADAS-2, CASP, or your own tool, with traffic-light summary tables.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/></svg></div>
+        <h3>Extraction forms you design</h3><p>Text, number, list and yes/no fields with hints. Dual extraction with consensus, and export to Excel or CSV.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></div>
+        <h3>Claude, with guardrails</h3><p>Optional screening suggestions with reasons, and extraction with quotes. AI output is advisory and never counts as a vote.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v4H5zM5 13h9v6H5z"/><path d="M17 13l2 3-2 3"/></svg></div>
+        <h3>GRADE summary of findings</h3><p>Rate certainty for each outcome with a live rating as you judge each domain, and export the table.</p></div>
+      <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg></div>
+        <h3>Find full texts</h3><p>Look up open-access PDFs through OpenAlex and Unpaywall, complete shortened abstracts, and attach your own PDFs.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- DATA -->
+<section id="data">
+  <div class="wrap split">
+    <div>
+      <span class="eyebrow">Your data, your choice</span>
+      <h2>Runs where you want it to</h2>
+      <p class="lead">Your reviews are stored where you run DQuestReview, not on our servers.</p>
+      <ul class="ticks">
+        <li><b>Nothing is sent anywhere unless you ask.</b> Searches go to PubMed or OpenAlex, PDF lookups to OpenAlex and Unpaywall, and only the Claude features you use send text to Anthropic.</li>
+        <li><b>The relevance ranking runs on your computer.</b></li>
+        <li><b>Export everything at any time:</b> the full workbook, screening log, extraction tables, PRISMA counts and RIS files.</li>
+      </ul>
+    </div>
+    <div class="modes">
+      <div class="mode"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+        <div><h3>On your computer</h3><p>Install the Windows app and start. You are signed in automatically, with no account to create.</p></div></div>
+      <div class="mode"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="6" r="2"/><circle cx="19.5" cy="6" r="2"/><circle cx="12" cy="20.5" r="2"/><path d="M6.2 7.2L9.6 10.4M17.8 7.2l-3.4 3.2M12 15v3.5"/></svg></div>
+        <div><h3>With your team</h3><p>Share the review on your office network, or share it online for testing with invite-only accounts.</p></div></div>
+      <div class="mode"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg></div>
+        <div><h3>On your own server</h3><p>Run the same software as a website with HTTPS and invite-only sign-up, using one setup command.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- PRICING -->
+<section id="pricing" class="alt">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Pricing</span>
+      <h2>Free while we are in beta</h2>
+      <p class="lead">Use every feature at no cost during the beta. Your feedback shapes what we build next.</p>
+    </div>
+    <div class="price-wrap">
+      <div class="price">
+        <h3>Beta</h3>
+        <div class="amount">Free <small>during the beta</small></div>
+        <ul class="ticks">
+          <li>Unlimited reviews and records</li>
+          <li>All review types</li>
+          <li>Screening and full-text review</li>
+          <li>Team members and dual screening</li>
+          <li>Critical appraisal and GRADE</li>
+          <li>Extraction and charting forms</li>
+          <li>Meta-analysis and evidence maps</li>
+          <li>PRISMA diagram and checklist</li>
+          <li>All exports</li>
+          <li>The full user manual</li>
+        </ul>
+        <div style="margin-top:22px"><a class="btn btn-primary" href="https://github.com/DATA-KUEST/DQuestReview/releases">Download the beta</a></div>
+        <p class="small muted" style="margin:14px 0 0">Claude features are optional and use your own Anthropic API key or Claude subscription, billed by Anthropic.</p>
+      </div>
+      <div class="later">
+        <h3>After the beta</h3>
+        <p class="muted">Paid plans for individuals, teams and institutions will be announced before the beta ends.</p>
+        <ul class="ticks">
+          <li>We will tell beta users before anything changes.</li>
+          <li>Reviews you create stay on your computer or server, and you can export them at any time.</li>
+          <li>Interested in a plan for your team or institution? Let us know through the feedback link below.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">FAQ</span>
+      <h2>Questions</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Is it really free?</summary><p>Yes. Every feature is free during the beta. The only possible cost is Claude: if you choose to use the AI features, Anthropic bills your own API key or subscription. Everything else, including relevance ranking, works without it.</p></details>
+      <details><summary>Does the AI decide which studies are included?</summary><p>No. Claude's screening suggestions and extracted values are shown separately and marked for checking. They never count as a reviewer's vote, and extracted values count only after a person checks and saves them. You can report this as "AI-assisted, with human verification".</p></details>
+      <details><summary>Where are my reviews stored?</summary><p>On the computer or server where DQuestReview runs. In the Windows app, that is a folder on your PC. Nothing is uploaded to us.</p></details>
+      <details><summary>Can my co-reviewers work with me?</summary><p>Yes. Add them to a review as reviewers or owners. They can join from your office network, through a temporary online link for testing, or through your own server if you set one up.</p></details>
+      <details><summary>Do I need Windows?</summary><p>The installer is for Windows 10 and 11. On a Mac or Linux, DQuestReview runs from its source code with Python; the instructions are on GitHub.</p></details>
+      <details><summary>Windows says "Windows protected your PC". Is that safe?</summary><p>The beta installer is not yet signed with a paid certificate, so Windows shows this warning for new programs. Click <b>More info</b>, then <b>Run anyway</b>. Download only from our GitHub releases page.</p></details>
+      <details><summary>Can I import from my databases?</summary><p>Yes: RIS (Scopus, Web of Science, Embase, CINAHL, EBSCO, Ovid, EndNote, Zotero, Mendeley), BibTeX, PubMed (NBIB) and CSV. You can also search PubMed and OpenAlex directly inside the app.</p></details>
+      <details><summary>How do I give feedback or report a problem?</summary><p>Open an issue on <a href="https://github.com/DATA-KUEST/DQuestReview/issues">GitHub</a>, or contact whoever invited you to the beta. The <a href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md">tester guide</a> lists what to try and what to tell us.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- CTA -->
+<section style="padding-top:20px">
+  <div class="wrap">
+    <div class="band">
+      <h2>Start your next review with DQuestReview</h2>
+      <p>Download the free beta, import your search results and start screening in minutes.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:24px">
+        <a class="btn btn-primary" href="https://github.com/DATA-KUEST/DQuestReview/releases">Download for Windows</a>
+        <a class="btn btn-ghost" href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md">Read the tester guide</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div>
+      <a class="logo" href="#top" style="font-size:1rem">
+        <svg viewBox="0 0 32 32" aria-hidden="true" style="width:24px;height:24px"><rect width="32" height="32" rx="8" fill="#2f5fd0"/><circle cx="14" cy="14" r="7" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M19.2 19.2l5.6 5.6" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/></svg>
+        DQuestReview
+      </a>
+      <p class="small muted" style="margin:8px 0 0">© 2026 DATA-KUEST · Beta software. Screenshots show example data.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/USER_MANUAL.md">User manual</a>
+      <a href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md">Tester guide</a>
+      <a href="https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/SERVER_SETUP.md">Server setup</a>
+      <a href="https://github.com/DATA-KUEST/DQuestReview/releases">Downloads</a>
+      <a href="https://github.com/DATA-KUEST/DQuestReview/issues">Feedback</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  // mobile menu
+  const mb = document.getElementById("menubtn"), nl = document.getElementById("navlinks");
+  mb.addEventListener("click", () => { const o = nl.classList.toggle("open"); mb.setAttribute("aria-expanded", o); });
+  nl.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => { nl.classList.remove("open"); mb.setAttribute("aria-expanded", "false"); }));
+  // product tour tabs (arrow keys move between tabs)
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const show = (t) => {
+    tabs.forEach((x) => { const on = x === t; x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute("aria-controls")).hidden = !on; });
+  };
+  tabs.forEach((t, i) => {
+    t.tabIndex = i ? -1 : 0;
+    t.addEventListener("click", () => show(t));
+    t.addEventListener("keydown", (e) => {
+      const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; show(n); n.focus(); }
+    });
+  });
+</script>
+</body>
+</html>

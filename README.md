@@ -3,6 +3,8 @@
 Evidence-synthesis software for systematic reviews, scoping reviews, meta-analyses and related reviews.
 It runs as a Windows desktop app and can later move to a shared server without changes.
 
+Website: https://data-kuest.github.io/DQuestReview/ (source in `site/`, published by `.github/workflows/site.yml`).
+
 Each review type gets its own question framework, reporting guideline, flow-diagram wording and set of modules:
 
 | Review type | Question | Reporting | Appraisal | GRADE | Meta-analysis | Evidence map |
