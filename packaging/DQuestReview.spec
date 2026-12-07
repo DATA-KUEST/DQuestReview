@@ -17,6 +17,33 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
+
+# Publisher and version details shown in the file's Properties → Details. Programs without them
+# look more suspicious to antivirus heuristics. CI sets DQUEST_VERSION (e.g. "1.0.0-beta.2").
+import os
+import re
+from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+                                                 VarFileInfo, VarStruct, VSVersionInfo)
+
+VERSION = os.environ.get("DQUEST_VERSION", "1.0.0")
+nums = [int(n) for n in re.findall(r"\d+", VERSION)][:4]
+nums += [0] * (4 - len(nums))
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=tuple(nums), prodvers=tuple(nums), mask=0x3F, flags=0x0, OS=0x40004,
+                      fileType=0x1, subtype=0x0, date=(0, 0)),
+    kids=[StringFileInfo([StringTable("040904B0", [
+        StringStruct("CompanyName", "DATA-KUEST"),
+        StringStruct("FileDescription", "DQuestReview - evidence synthesis and systematic review software"),
+        StringStruct("FileVersion", VERSION),
+        StringStruct("InternalName", "DQuestReview"),
+        StringStruct("LegalCopyright", "Copyright (c) 2026 DATA-KUEST. All rights reserved."),
+        StringStruct("OriginalFilename", "DQuestReview.exe"),
+        StringStruct("ProductName", "DQuestReview"),
+        StringStruct("ProductVersion", VERSION),
+    ])]), VarFileInfo([VarStruct("Translation", [0x0409, 1200])])],
+)
+
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="DQuestReview",
-          console=False, icon=str(ROOT / "dquest" / "static" / "dquest.ico"))
+          console=False, icon=str(ROOT / "dquest" / "static" / "dquest.ico"),
+          version=version_info, upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="DQuestReview")

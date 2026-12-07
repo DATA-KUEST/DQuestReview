@@ -3,12 +3,24 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
+#ifndef AppVersionNum
+  #define AppVersionNum "1.0.0.0"
+#endif
 
 [Setup]
 AppId={{4F0BDC85-5777-547F-A20F-8F3F6975DE44}
 AppName=DQuestReview
 AppVersion={#AppVersion}
 AppPublisher=DATA-KUEST
+AppPublisherURL=https://data-kuest.github.io/DQuestReview/
+AppSupportURL=https://github.com/DATA-KUEST/DQuestReview/issues
+AppCopyright=Copyright (c) 2026 DATA-KUEST. All rights reserved.
+VersionInfoVersion={#AppVersionNum}
+VersionInfoCompany=DATA-KUEST
+VersionInfoDescription=DQuestReview installer
+VersionInfoProductName=DQuestReview
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoCopyright=Copyright (c) 2026 DATA-KUEST. All rights reserved.
 DefaultDirName={autopf}\DQuestReview
 DefaultGroupName=DQuestReview
 PrivilegesRequired=lowest

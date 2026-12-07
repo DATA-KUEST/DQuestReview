@@ -15,6 +15,9 @@ You will test in one of two ways. The person who invited you will tell you which
 2. Under **Assets**, click **DQuestReview-Setup-….exe** to download it.
 3. Run the downloaded file.
    - Windows may show **"Windows protected your PC"**, because the beta is not yet signed with a paid certificate. Click **More info**, then **Run anyway**.
+   - No **Run anyway** button? Right-click the downloaded file → **Properties** → tick **Unblock** at the bottom → **OK**, then run it again.
+   - If **Microsoft Defender** says a threat was found or removes the file, don't turn Defender off. Tell the person who invited you: it is a known false alarm for new, unsigned programs, and we report it to Microsoft to be cleared. Meanwhile you can use the online version (option B).
+   - On a work or university computer, your IT department may block programs that aren't signed. Use option B, or ask IT to allow it.
 4. Follow the installer. You do not need administrator rights.
 5. DQuestReview starts. A small control window opens and your browser shows the app. You are signed in automatically.
 6. When you finish, click **Quit** in the control window.
