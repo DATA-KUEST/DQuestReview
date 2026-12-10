@@ -275,7 +275,7 @@ function forestSVG(res, key, pct, standalone) {
   const x = (v) => LW + ((T(v) - lo) / (hi - lo)) * PW;
   const clampX = (v) => Math.max(LW, Math.min(LW + PW, x(v)));
   const maxW = Math.max(...studies.map((s) => (key === "fixed" ? s.w_fixed : s.w_random)));
-  const ink = standalone ? "#1d2433" : "var(--ink)", muted = standalone ? "#64708a" : "var(--muted)", line = standalone ? "#c9ced8" : "var(--line)", mark = standalone ? "#2f5fd0" : "var(--accent)";
+  const ink = standalone ? "#0c1937" : "var(--ink)", muted = standalone ? "#64708a" : "var(--muted)", line = standalone ? "#c9ced8" : "var(--line)", mark = standalone ? "#0874a6" : "var(--accent)";
   let ticks = log ? [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].filter((t) => Math.log(t) >= lo && Math.log(t) <= hi) : niceTicks(lo, hi);
   if (ticks.length < 2 && log) ticks = [Math.exp(lo), Math.exp(hi)].map((v) => +v.toPrecision(2));
   const diamond = (est, l, h, y, fill) => `<polygon points="${clampX(l)},${y} ${x(est)},${y - 7} ${clampX(h)},${y} ${x(est)},${y + 7}" fill="${fill}"/>`;
