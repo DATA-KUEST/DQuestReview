@@ -9,7 +9,9 @@
 <meta property="og:description" content="Screening, appraisal, extraction, meta-analysis, GRADE and PRISMA in one place. Free during beta.">
 <meta property="og:image" content="images/records.webp">
 <meta property="og:type" content="website">
-<link rel="icon" href="favicon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 :root {
   --bg: #ffffff; --bg2: #f4f6fb; --panel: #ffffff; --ink: #111a2e; --ink2: #3c4760; --muted: #64708a; --line: #e1e6f0;
@@ -56,7 +58,8 @@ section { padding: 84px 0; }
 header.top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
 .nav { display: flex; align-items: center; gap: 22px; height: 64px; }
 .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.12rem; color: var(--ink); text-decoration: none; }
-.logo svg { width: 30px; height: 30px; }
+.logo img { width: 32px; height: 32px; flex: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo img { border-radius: 22%; box-shadow: 0 0 0 1px #3a4458; } }
 .nav-links { display: flex; gap: 22px; margin-left: 12px; }
 .nav-links a { color: var(--ink2); text-decoration: none; font-weight: 550; font-size: .95rem; }
 .nav-links a:hover { color: var(--accent); }
@@ -171,7 +174,7 @@ footer { padding: 40px 0 56px; border-top: 1px solid var(--line); margin-top: 84
 <header class="top">
   <div class="wrap nav">
     <a class="logo" href="#top" aria-label="DQuestReview home">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f5fd0"/><circle cx="14" cy="14" r="7" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M19.2 19.2l5.6 5.6" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/><path d="M10.8 14.2l2.2 2.2 4.2-4.6" fill="none" stroke="#9fe0b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <img src="images/dquest-icon.svg" alt="" width="32" height="32">
       DQuestReview
     </a>
     <nav class="nav-links" id="navlinks">
@@ -446,7 +449,7 @@ footer { padding: 40px 0 56px; border-top: 1px solid var(--line); margin-top: 84
   <div class="wrap foot">
     <div>
       <a class="logo" href="#top" style="font-size:1rem">
-        <svg viewBox="0 0 32 32" aria-hidden="true" style="width:24px;height:24px"><rect width="32" height="32" rx="8" fill="#2f5fd0"/><circle cx="14" cy="14" r="7" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M19.2 19.2l5.6 5.6" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/></svg>
+        <img src="images/dquest-icon.svg" alt="" width="26" height="26" style="width:26px;height:26px">
         DQuestReview
       </a>
       <p class="small muted" style="margin:8px 0 0">© 2026 DATA-KUEST · Beta software. Screenshots show example data.</p>
