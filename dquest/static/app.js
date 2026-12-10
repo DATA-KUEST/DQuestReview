@@ -128,6 +128,7 @@ async function viewAuth() {
   const mode = reg0.mode;
   const inviteFromLink = (location.hash.match(/[?&]invite=([\w-]+)/) || [])[1] || "";
   app.innerHTML = `<div class="panel auth">
+    <img class="auth-logo" src="/static/dquest-icon.svg" alt="">
     <h2 id="ah">Sign in to DQuestReview</h2>
     <form id="f">
       <label>Username</label><input name="username" autocomplete="username" required>

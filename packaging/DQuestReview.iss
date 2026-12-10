@@ -32,6 +32,10 @@ UninstallDisplayIcon={app}\DQuestReview.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+WizardImageFile=images\wizard-100.bmp,images\wizard-125.bmp,images\wizard-150.bmp,images\wizard-175.bmp,images\wizard-200.bmp
+WizardSmallImageFile=images\wizard-small-100.bmp,images\wizard-small-125.bmp,images\wizard-small-150.bmp,images\wizard-small-175.bmp,images\wizard-small-200.bmp
+WizardImageStretch=no
+WizardImageBackColor=$37190C
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Tasks]

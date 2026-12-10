@@ -18,7 +18,9 @@ h2 { font-size: 1.3rem; } h3 { font-size: 1.05rem; }
 .hidden { display: none !important; }
 .muted { color: var(--muted); } .small { font-size: .85em; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
-.brand { font-weight: 700; text-decoration: none; color: var(--ink); font-size: 1.1rem; }
+.brand { font-weight: 700; text-decoration: none; color: var(--ink); font-size: 1.1rem; display: inline-flex; align-items: center; gap: 9px; }
+.brand img { width: 28px; height: 28px; flex: none; }
+.auth-logo { display: block; width: 64px; height: 64px; margin: 4px auto 12px; }
 .spacer { flex: 1; }
 .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
 .tabs a { padding: 10px 9px; font-size: .93rem; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }

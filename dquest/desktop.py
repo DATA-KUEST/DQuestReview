@@ -124,9 +124,20 @@ def _window(url, share, port, server):
             root.iconbitmap(str(ico))
         except tk.TclError:
             pass
+    png = Path(__file__).parent / "static" / "dquest-icon-64.png"
+    logo = None
+    if png.exists():
+        try:
+            root._icon = tk.PhotoImage(file=str(png))
+            root.iconphoto(True, root._icon)
+            logo = tk.PhotoImage(file=str(png.with_name("dquest-icon-40.png")))
+        except tk.TclError:
+            logo = None
     f = ttk.Frame(root, padding=16)
     f.grid()
-    ttk.Label(f, text=APP, font=("Segoe UI", 14, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+    ttk.Label(f, text=("  " + APP) if logo else APP, font=("Segoe UI", 14, "bold"), image=logo or "", compound="left").grid(
+        row=0, column=0, columnspan=2, sticky="w")
+    root._logo = logo  # keep a reference so Tk doesn't drop the image
     ttk.Label(f, text=f"Running at {url}").grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
     if share:
         addrs = ", ".join(f"http://{a}:{port}" for a in _lan_addresses()) or "(no network address found)"
