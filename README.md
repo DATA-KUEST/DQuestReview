@@ -141,3 +141,8 @@ DQUEST_LIVE=1 DQUEST_LIVE_PDF=1 python -m pytest -q   # + downloading and attach
 - Guyatt GH et al. GRADE guidelines. *J Clin Epidemiol* 2011.
 - Viechtbauer W. metafor. *J Stat Softw* 2010;36(3).
 - Callaghan MW, Müller-Hansen F. Statistical stopping criteria for automated screening in systematic reviews. *Syst Rev* 2020;9:273.
+
+## Copyright
+
+Copyright (c) 2026 Data Quest Consults Ltd (RC 2024045), trading as DQuest Research & Analytics. All rights reserved.
+DQuestReview and the DQuest name and logo belong to Data Quest Consults Ltd.

@@ -32,11 +32,11 @@ version_info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=tuple(nums), prodvers=tuple(nums), mask=0x3F, flags=0x0, OS=0x40004,
                       fileType=0x1, subtype=0x0, date=(0, 0)),
     kids=[StringFileInfo([StringTable("040904B0", [
-        StringStruct("CompanyName", "DATA-KUEST"),
+        StringStruct("CompanyName", "Data Quest Consults Ltd"),
         StringStruct("FileDescription", "DQuestReview - evidence synthesis and systematic review software"),
         StringStruct("FileVersion", VERSION),
         StringStruct("InternalName", "DQuestReview"),
-        StringStruct("LegalCopyright", "Copyright (c) 2026 DATA-KUEST. All rights reserved."),
+        StringStruct("LegalCopyright", "Copyright (c) 2026 Data Quest Consults Ltd. All rights reserved."),
         StringStruct("OriginalFilename", "DQuestReview.exe"),
         StringStruct("ProductName", "DQuestReview"),
         StringStruct("ProductVersion", VERSION),
