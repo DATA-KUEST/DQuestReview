@@ -1070,7 +1070,7 @@ In **Settings → Team**, click **Remove** next to the person. Their votes remai
 
 ### 27.4 Putting DQuestReview online
 
-The same software can run as a website, so teammates in different places can work in the same reviews. You need a small Linux server (a VPS, for example a Hostinger KVM plan) and, ideally, a domain name. Ordinary web-hosting plans cannot run it. A setup script installs everything with one command. The step-by-step guide is in [docs/SERVER_SETUP.md](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/SERVER_SETUP.md).
+The same software can run as a website, so teammates in different places can work in the same reviews. You need a small Linux server (a VPS, for example a Hostinger KVM plan) and, ideally, a domain name. Ordinary web-hosting plans cannot run it. A setup script installs everything with one command. The step-by-step guide is in [docs/SERVER_SETUP.md](https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview/blob/main/docs/SERVER_SETUP.md).
 
 On a server, sign-up is **invite-only**:
 
@@ -1099,7 +1099,7 @@ Good to know:
 - The address works only while your computer is on and DQuestReview is running, and it **changes each time** you start sharing. Testers' accounts and work are kept.
 - People who come in through the address must sign in. They never get your account, and they see only the reviews you add them to.
 - Use a test review with made-up or published records. For a permanent site, use a server (27.4).
-- The [tester guide](https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/TESTER_GUIDE.md) has instructions you can send to testers.
+- The [tester guide](https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview/blob/main/docs/TESTER_GUIDE.md) has instructions you can send to testers.
 
 ---
 

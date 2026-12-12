@@ -40,7 +40,7 @@ apt-get update && apt-get install -y git
 ```
 
 ```bash
-git clone https://github.com/DATA-KUEST/DQuestReview.git /opt/dquest
+git clone https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview.git /opt/dquest
 ```
 
 If the repository is private, GitHub asks for your username and a **personal access token** (GitHub → Settings → Developer settings → Personal access tokens) instead of your password.

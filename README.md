@@ -3,7 +3,7 @@
 Evidence-synthesis software for systematic reviews, scoping reviews, meta-analyses and related reviews.
 It runs as a Windows desktop app and can later move to a shared server without changes.
 
-Website: https://data-kuest.github.io/DQuestReview/ (source in `site/`, published by `.github/workflows/site.yml`).
+Website: https://dquest-research-analytics.github.io/DQuestReview/ (source in `site/`, published by `.github/workflows/site.yml`).
 
 Each review type gets its own question framework, reporting guideline, flow-diagram wording and set of modules:
 
@@ -103,7 +103,7 @@ python run_dquest.py              # desktop mode: opens the browser, no login on
 The same code runs as a multi-user website with accounts and HTTPS. On an Ubuntu VPS (for example Hostinger KVM):
 
 ```bash
-git clone https://github.com/DATA-KUEST/DQuestReview.git /opt/dquest
+git clone https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview.git /opt/dquest
 sudo bash /opt/dquest/packaging/server/setup.sh review.yourdomain.com
 ```
 

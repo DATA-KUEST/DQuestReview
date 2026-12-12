@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DQuestReview server setup for Ubuntu 22.04 / 24.04 (for example a Hostinger VPS).
 #
-#   git clone https://github.com/DATA-KUEST/DQuestReview.git /opt/dquest
+#   git clone https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview.git /opt/dquest
 #   sudo bash /opt/dquest/packaging/server/setup.sh review.example.com
 #
 # Safe to run again: it keeps your data, settings and accounts, and updates everything else.

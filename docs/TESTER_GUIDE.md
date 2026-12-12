@@ -11,7 +11,7 @@ You will test in one of two ways. The person who invited you will tell you which
 
 ## A. Installing the Windows app
 
-1. Open the latest release: **https://github.com/DATA-KUEST/DQuestReview/releases**
+1. Open the latest release: **https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview/releases**
 2. Under **Assets**, click **DQuestReview-Setup-….exe** to download it.
 3. Run the downloaded file.
    - Windows may show **"Windows protected your PC"**, because the beta is not yet signed with a paid certificate. Click **More info**, then **Run anyway**.
@@ -42,7 +42,7 @@ Notes:
 
 ## What to try
 
-The **user manual** explains every screen step by step: https://github.com/DATA-KUEST/DQuestReview/blob/main/docs/USER_MANUAL.md. You don't need to read it all first. Try things, and look in the manual when you get stuck. Whether the manual helped you is useful feedback too.
+The **user manual** explains every screen step by step: https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview/blob/main/docs/USER_MANUAL.md. You don't need to read it all first. Try things, and look in the manual when you get stuck. Whether the manual helped you is useful feedback too.
 
 Suggested tasks (skip any that don't apply to you):
 
@@ -74,7 +74,7 @@ General questions we would love answers to:
 3. How does it compare with the software you use now (Covidence, Rayyan, EPPI-Reviewer, Excel…)?
 4. Would you use it for a real review? What would make you pay for it?
 
-Send your feedback to the person who invited you. If you have a GitHub account, you can also open an issue at **https://github.com/DATA-KUEST/DQuestReview/issues**. Issues there are public, so leave out any private information.
+Send your feedback to the person who invited you. If you have a GitHub account, you can also open an issue at **https://github.com/DQUEST-RESEARCH-ANALYTICS/DQuestReview/issues**. Issues there are public, so leave out any private information.
 
 ---
 
